@@ -118,25 +118,25 @@ public struct OutputArbiter: Sendable {
         // Pass 2: emit only edges that change physical held state, preserving exact
         // relative ordering between motion, taps, and unrelated button transitions.
         var emitted: [TrackpadOutputAction] = []
-        var emittedPresses: Set<HeldOutput> = []
+        var physicallyHeld = initiallyHeld
         for (itemIndex, item) in orderedItems.enumerated() {
             switch item {
             case let .transition(output, isPressed, action):
                 if isPressed {
-                    if !initiallyHeld.contains(output),
-                       owners[output] != nil,
-                       emittedPresses.insert(output).inserted {
+                    if !physicallyHeld.contains(output), owners[output] != nil {
+                        physicallyHeld.insert(output)
                         emitted.append(action)
                     }
                 } else {
-                    if initiallyHeld.contains(output),
+                    if physicallyHeld.contains(output),
                        owners[output] == nil,
                        finalReleaseIndices[output] == itemIndex {
+                        physicallyHeld.remove(output)
                         emitted.append(action)
                     }
                 }
             case let .tap(output, down, up):
-                if !initiallyHeld.contains(output), owners[output] == nil {
+                if !physicallyHeld.contains(output), owners[output] == nil {
                     emitted.append(down)
                     emitted.append(up)
                 }

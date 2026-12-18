@@ -198,5 +198,46 @@ final class OutputArbiterTests: XCTestCase {
                 ]
             )
         }
+
+        // A tap after the final owner releases still emits, while a tap before the final
+        // owner releases or during a same-frame handoff remains suppressed.
+        do {
+            var arbiter = OutputArbiter()
+            _ = arbiter.processFrame([(.leftPad, [.mouseButton(.left, isPressed: true)])])
+            XCTAssertEqual(
+                arbiter.processFrame([
+                    (.leftPad, [.mouseButton(.left, isPressed: false)]),
+                    (.rightPad, [.mouseButton(.left, isPressed: true), .mouseButton(.left, isPressed: false)]),
+                ]),
+                [
+                    .mouseButton(.left, isPressed: false),
+                    .mouseButton(.left, isPressed: true),
+                    .mouseButton(.left, isPressed: false),
+                ]
+            )
+
+            _ = arbiter.processFrame([
+                (.leftPad, [.mouseButton(.left, isPressed: true)]),
+                (.rightGrip, [.mouseButton(.left, isPressed: true)]),
+            ])
+            XCTAssertEqual(
+                arbiter.processFrame([
+                    (.leftPad, [.mouseButton(.left, isPressed: false)]),
+                    (.rightPad, [.mouseButton(.left, isPressed: true), .mouseButton(.left, isPressed: false)]),
+                    (.rightGrip, [.mouseButton(.left, isPressed: false)]),
+                ]),
+                [.mouseButton(.left, isPressed: false)]
+            )
+
+            _ = arbiter.processFrame([(.leftPad, [.mouseButton(.left, isPressed: true)])])
+            XCTAssertEqual(
+                arbiter.processFrame([
+                    (.leftPad, [.mouseButton(.left, isPressed: false)]),
+                    (.rightPad, [.mouseButton(.left, isPressed: true), .mouseButton(.left, isPressed: false)]),
+                    (.rightGrip, [.mouseButton(.left, isPressed: true)]),
+                ]),
+                []
+            )
+        }
     }
 }
