@@ -592,14 +592,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func rebuildStatusMenu() {
         statusMenu.removeAllItems()
 
-        let presentation = MenuBarPresentation(
-            isEnabled: model.isEnabled,
-            isRunning: model.isRunning,
-            isReleasingOutput: model.isReleasingOutput,
-            controllerConnected: model.controllerConnected,
-            puckConnected: model.receiverDescription != nil,
-            profileName: model.activeProfile.name
-        )
+        let presentation = model.menuBarPresentation
 
         addStatusSummary(
             presentation.outputSummary,
@@ -741,14 +734,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateStatusItem() {
-        let presentation = MenuBarPresentation(
-            isEnabled: model.isEnabled,
-            isRunning: model.isRunning,
-            isReleasingOutput: model.isReleasingOutput,
-            controllerConnected: model.controllerConnected,
-            puckConnected: model.receiverDescription != nil,
-            profileName: model.activeProfile.name
-        )
+        let presentation = model.menuBarPresentation
         let image = NSImage(
             systemSymbolName: presentation.symbolName,
             accessibilityDescription: presentation.accessibilityLabel

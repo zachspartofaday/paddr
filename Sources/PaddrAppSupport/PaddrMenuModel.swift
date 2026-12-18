@@ -102,7 +102,22 @@ public final class PaddrMenuModel {
     @ObservationIgnored private var storageWriteBlocked = false
     @ObservationIgnored private var sessionID: UUID?
     @ObservationIgnored private var sessionConfiguration: PaddrConfiguration?
-    @ObservationIgnored private var sessionTeardownCount = 0
+    private var sessionTeardownCount = 0 {
+        didSet {
+            guard (oldValue == 0) != (sessionTeardownCount == 0) else { return }
+            statusDidChange?()
+        }
+    }
+
+    private var hasUnreleasedOutputFailure = false {
+        didSet {
+            guard oldValue != hasUnreleasedOutputFailure else { return }
+            statusDidChange?()
+        }
+    }
+
+    @ObservationIgnored private var sessionMayHoldOutput = false
+
     @ObservationIgnored private var pendingReleaseRevision: UInt64?
     @ObservationIgnored private var lifecycleEpoch: UInt64 = 0
     @ObservationIgnored private var initializationTask: Task<Void, Never>? {
@@ -289,11 +304,23 @@ public final class PaddrMenuModel {
                 accessibilityTrusted: accessibilityTrusted,
                 isEnabled: isEnabled,
                 isRunning: isRunning,
-                isReleasingOutput: isReleasingOutput || isStoppingReplacedSession,
+                isReleasingOutput: isReleasingOutput || isStoppingReplacedSession || hasUnreleasedOutputFailure,
                 canToggleOutput: canToggleOutput,
                 isPreparingActivation: activationCommitPending || replacesActiveConfiguration,
                 isSearchingForPuck: isSearchingForPuck
             )
+        )
+    }
+
+    /// Single resolved presentation shared by the menu bar icon, status menu,
+    /// and accessibility description so every surface agrees with window readiness.
+    public var menuBarPresentation: MenuBarPresentation {
+        let resolved = readiness
+        return MenuBarPresentation(
+            output: resolved.output,
+            controllerConnected: resolved.controller == .connected,
+            puckConnected: resolved.puck == .connected,
+            profileName: activeProfile.name
         )
     }
 
@@ -646,7 +673,9 @@ public final class PaddrMenuModel {
             }
             if isEnabled,
                configurationEpoch == operation,
-               lifecycleEpoch == initiatingLifecycleEpoch {
+               lifecycleEpoch == initiatingLifecycleEpoch
+               || (lifecycleStatusGeneration == nil && sessionID != nil && sessionConfiguration != savedConfiguration) {
+                clearConfigurationTask(operation: operation)
                 startLifecycle(
                     commitDraft: false,
                     statusGeneration: statusGenerationForLifecycleReplacement(
@@ -654,12 +683,31 @@ public final class PaddrMenuModel {
                         replacingSession: initiatingSessionID
                     )
                 )
+                statusDidChange?()
+                return
             }
         } catch {
             recordConfigurationDidNotCommit(operation: operation)
             guard terminationState == .idle else { return }
+            let statusGenerationBeforeFailure = currentStatusGeneration
             withStatusPublicationGeneration(initiatingStatusGeneration) {
                 publishStatus(.failure(.configurationSave(diagnostic: String(describing: error))))
+            }
+            if isEnabled,
+               configurationEpoch == operation,
+               lifecycleStatusGeneration == nil,
+               sessionID != nil,
+               sessionConfiguration != savedConfiguration {
+                // An earlier save in this queue committed a newer configuration to disk.
+                // Reconcile the running worker with that last committed configuration once
+                // while keeping the failed draft and its save error visible.
+                clearConfigurationTask(operation: operation)
+                startLifecycle(
+                    commitDraft: false,
+                    statusGeneration: statusGenerationBeforeFailure
+                )
+                statusDidChange?()
+                return
             }
         }
         clearConfigurationTask(operation: operation)
@@ -942,6 +990,7 @@ public final class PaddrMenuModel {
             }
             lifecycleEpoch &+= 1
             lifecycleTask?.cancel()
+            lifecycleTask = nil
             reconnectTask?.cancel()
             reconnectTask = nil
             reconnectStatusGeneration = nil
@@ -951,6 +1000,7 @@ public final class PaddrMenuModel {
             clearControllerPresence()
             isRunning = false
             resolvePendingRelease()
+            sessionTeardownCount += 1
         } else {
             preservingCurrentOperationalStatusAuthority {
                 advanceStatusGeneration()
@@ -960,6 +1010,13 @@ public final class PaddrMenuModel {
         statusDidChange?()
 
         configurationTask = Task { [weak self] in
+            var releasedTeardown = false
+            let finishTeardownTracking: @MainActor () -> Void = { [weak self] in
+                guard shouldRestart, !releasedTeardown else { return }
+                releasedTeardown = true
+                self?.decrementSessionTeardownCount()
+            }
+            defer { finishTeardownTracking() }
             guard let self else { return }
             await initializationTask?.value
             guard configurationEpoch == operation, terminationState == .idle else {
@@ -968,9 +1025,9 @@ public final class PaddrMenuModel {
                 return
             }
             if shouldRestart {
-                sessionTeardownCount += 1
                 let stopOutcome = await dependencies.session.stop()
-                sessionTeardownCount -= 1
+                recordStopOutcome(stopOutcome)
+                finishTeardownTracking()
                 guard configurationEpoch == operation,
                       terminationState == .idle else {
                     recordConfigurationDidNotCommit(operation: operation)
@@ -1150,6 +1207,7 @@ public final class PaddrMenuModel {
 
     private func enableOutputInPlace() {
         resolvePendingRelease()
+        sessionMayHoldOutput = true
         outputGate.setEnabled(true)
         publishStatus(controllerConnected ? .waitingForNeutral : .waitingForController)
         sessionStatusGeneration = currentStatusGeneration
@@ -1175,15 +1233,34 @@ public final class PaddrMenuModel {
     /// Output was turned off while a restart was still stopping the old worker.
     /// The restart has already cleared the session, so nothing is pending for
     /// `isReleasingOutput` and the switch stays available, but mapped input is
-    /// not released until that stop returns. The status says so; readiness must
-    /// agree with it instead of showing output as off.
+    /// not released until that stop returns. Readiness tracks the live teardown
+    /// directly so unrelated draft status messages (such as Restore Defaults)
+    /// cannot clear releasing state prematurely.
     private var isStoppingReplacedSession: Bool {
-        !isEnabled && status == .releasingOutputs
+        !isEnabled && sessionTeardownCount > 0
     }
 
     private func resolvePendingRelease() {
         isReleasingOutput = false
         pendingReleaseRevision = nil
+    }
+
+    private var needsOutputReleaseTracking: Bool {
+        isEnabled || sessionMayHoldOutput || isReleasingOutput || hasUnreleasedOutputFailure
+    }
+
+    private func decrementSessionTeardownCount() {
+        sessionTeardownCount = max(0, sessionTeardownCount - 1)
+    }
+
+    private func recordStopOutcome(_ outcome: TrackpadSessionStopOutcome) {
+        switch outcome {
+        case .clean:
+            sessionMayHoldOutput = false
+            hasUnreleasedOutputFailure = false
+        case .failed:
+            hasUnreleasedOutputFailure = true
+        }
     }
 
     private func startLifecycle(
@@ -1195,16 +1272,26 @@ public final class PaddrMenuModel {
         guard terminationState == .idle else { return }
         if commitDraft { activationCommitPending = true }
         let shouldCommitDraft = activationCommitPending
+        let tracksTeardown = !sessionAlreadyStopped && needsOutputReleaseTracking
+        if tracksTeardown { sessionTeardownCount += 1 }
         lifecycleEpoch &+= 1
         let operation = lifecycleEpoch
         lifecycleStatusGeneration = statusGeneration
         lifecycleTask?.cancel()
         lifecycleTask = Task { [weak self] in
+            var releasedTeardown = false
+            let finishTeardownTracking: @MainActor () -> Void = { [weak self] in
+                guard tracksTeardown, !releasedTeardown else { return }
+                releasedTeardown = true
+                self?.decrementSessionTeardownCount()
+            }
+            defer { finishTeardownTracking() }
             let context = await self?.start(
                 operation: operation,
                 commitDraft: shouldCommitDraft,
                 sessionAlreadyStopped: sessionAlreadyStopped,
-                statusAlreadyRefreshed: statusAlreadyRefreshed
+                statusAlreadyRefreshed: statusAlreadyRefreshed,
+                onStopFinished: finishTeardownTracking
             )
             if let context {
                 for await event in context.stream {
@@ -1237,7 +1324,8 @@ public final class PaddrMenuModel {
         operation: UInt64,
         commitDraft: Bool,
         sessionAlreadyStopped: Bool,
-        statusAlreadyRefreshed: Bool = false
+        statusAlreadyRefreshed: Bool = false,
+        onStopFinished: @MainActor () -> Void = {}
     ) async -> (stream: AsyncStream<TrackpadSessionEvent>, sessionID: UUID)? {
         await initializationTask?.value
         await configurationTask?.value
@@ -1250,9 +1338,9 @@ public final class PaddrMenuModel {
         isRunning = false
         var stopOutcome = TrackpadSessionStopOutcome.clean
         if !sessionAlreadyStopped {
-            sessionTeardownCount += 1
             stopOutcome = await dependencies.session.stop()
-            sessionTeardownCount -= 1
+            recordStopOutcome(stopOutcome)
+            onStopFinished()
             guard isCurrent(operation) else { return nil }
         }
         resolvePendingRelease()
@@ -1312,7 +1400,9 @@ public final class PaddrMenuModel {
         sessionStatusGeneration = lifecycleStatusGeneration ?? currentStatusGeneration
         lifecycleStatusGeneration = nil
         sessionConfiguration = savedConfiguration
-        outputGate.setEnabled(isEnabled && accessibilityTrusted)
+        let outputActive = isEnabled && accessibilityTrusted
+        if outputActive { sessionMayHoldOutput = true }
+        outputGate.setEnabled(outputActive)
         let stream = await dependencies.session.start(
             configuration: savedConfiguration,
             observeOnly: false,
@@ -1409,7 +1499,10 @@ public final class PaddrMenuModel {
         statusGeneration: UInt64
     ) {
         guard lifecycleEpoch == operation else { return }
-        withStatusPublicationGeneration(statusGeneration) {
+        withStatusPublicationGeneration(
+            statusGeneration,
+            allowsAuthoritativePublication: true
+        ) {
             isRunning = false
             if isEnabled { isEnabled = false }
             publishStatus(.failure(failure))
@@ -1579,6 +1672,8 @@ public final class PaddrMenuModel {
                 if let pending = pendingReleaseRevision, revision < pending { break }
                 isRunning = false
                 resolvePendingRelease()
+                hasUnreleasedOutputFailure = false
+                if !isEnabled { sessionMayHoldOutput = false }
                 if !isEnabled, status == .releasingOutputs {
                     publishStatus(.off)
                 }
@@ -1589,6 +1684,7 @@ public final class PaddrMenuModel {
                 clearControllerPresence()
                 isRunning = false
                 resolvePendingRelease()
+                if !isEnabled, !hasUnreleasedOutputFailure { sessionMayHoldOutput = false }
                 if isEnabled {
                     publishStatus(.waitingForController)
                 } else if status == .releasingOutputs {
@@ -1599,6 +1695,7 @@ public final class PaddrMenuModel {
                 clearControllerPresence()
                 isRunning = false
                 resolvePendingRelease()
+                if !isEnabled, !hasUnreleasedOutputFailure { sessionMayHoldOutput = false }
                 sessionID = nil
                 if terminationState == .idle {
                     if isEnabled {
@@ -1617,6 +1714,7 @@ public final class PaddrMenuModel {
                 clearControllerPresence()
                 isRunning = false
                 resolvePendingRelease()
+                if !isEnabled, !hasUnreleasedOutputFailure { sessionMayHoldOutput = false }
                 sessionID = nil
                 if isEnabled {
                     publishStatus(.waitingForController)
@@ -1628,6 +1726,7 @@ public final class PaddrMenuModel {
                 clearControllerPresence()
                 isRunning = false
                 resolvePendingRelease()
+                if !isEnabled, !hasUnreleasedOutputFailure { sessionMayHoldOutput = false }
                 sessionID = nil
                 if isEnabled {
                     publishStatus(.waitingForController)
@@ -1809,10 +1908,12 @@ public final class PaddrMenuModel {
         let shouldTerminate: Bool
         switch stopOutcome {
         case .clean:
+            recordStopOutcome(.clean)
             clearTerminationTaskState()
             terminationState = .finished
             shouldTerminate = true
         case let .failed(diagnostic):
+            recordStopOutcome(.failed(diagnostic))
             if let configurationOperation {
                 reconcileConfigurationCommits(through: configurationOperation)
             }

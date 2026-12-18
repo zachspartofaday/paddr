@@ -658,20 +658,21 @@ public enum TrackpadRuntime {
                     }
 
                     let gateRevision = observedGate.revision
-                    let left = try epoch.leftMapper.process(pads.left)
-                    let right = try epoch.rightMapper.process(pads.right)
-                    var actions = epoch.arbiter.process(left, from: .leftPad)
-                        + epoch.arbiter.process(right, from: .rightPad)
+                    var frameSources: [(OutputSource, [TrackpadOutputAction])] = [
+                        (.leftPad, try epoch.leftMapper.process(pads.left)),
+                        (.rightPad, try epoch.rightMapper.process(pads.right)),
+                    ]
                     for (source, action) in epoch.rearMapper.process(state.rearButtons) {
-                        actions += epoch.arbiter.process([action], from: source)
+                        frameSources.append((source, [action]))
                     }
                     if SensorFreshness.isFresh(timestamp, at: now),
                        sensorObservation.lastGripUptime.map({ timestamp >= $0 }) ?? true {
                         for (source, action) in epoch.gripMapper.process(state.grips) {
-                            actions += epoch.arbiter.process([action], from: source)
+                            frameSources.append((source, [action]))
                         }
                     }
-                    actions += epoch.arbiter.process(epoch.gyroMapper.process(state, at: now), from: .gyro)
+                    frameSources.append((.gyro, epoch.gyroMapper.process(state, at: now)))
+                    let actions = epoch.arbiter.processFrame(frameSources)
                     let revoked = try dispatchAdmitted(actions, gateRevision: gateRevision)
                     if revoked || !isOutputAdmitted(forRevision: gateRevision) {
                         if stopToken.shouldContinue {

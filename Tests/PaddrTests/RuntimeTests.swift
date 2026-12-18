@@ -2712,6 +2712,199 @@ final class RuntimeTests: XCTestCase {
         XCTAssertTrue(received.contains(.controllerConnected))
     }
 
+    func testSameFrameSharedBindingHandoffBetweenPadRearAndGripInBothDirections() throws {
+        let space = try KeyCatalog.resolve("space")
+        let dKey = try KeyCatalog.resolve("d")
+        let wKey = try KeyCatalog.resolve("w")
+
+        // Pad -> Rear L4 and Rear L4 -> Pad in the same frame must both stay continuously held.
+        for padStarts in [true, false] {
+            let clock = ManualUptimeClock()
+            let output = RecordingOutput()
+            var configuration = PaddrConfiguration.default
+            configuration.left.mode = .dpad
+            configuration.left.dpadKeys.up = "space"
+            configuration.rearButtons.l4 = "space"
+            let firstHold = padStarts ? rearReport(0, padHeld: true) : rearReport(0x20000, padHeld: false)
+            let secondHold = padStarts ? rearReport(0x20000, padHeld: false) : rearReport(0, padHeld: true)
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(firstHold, at: 10),
+                .report(secondHold, at: 20),
+                .report(neutralReport(), at: 30),
+            ])
+
+            _ = try run(
+                configuration: configuration,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: EventRecorder()
+            )
+
+            XCTAssertEqual(
+                output.actions,
+                [.key(space, isPressed: true), .key(space, isPressed: false)],
+                "padStarts=\(padStarts)"
+            )
+        }
+
+        // Pad -> Right grip handoff for mouse-left with simultaneous right-pad motion keeps drag intact.
+        do {
+            let clock = ManualUptimeClock()
+            let posted = Mutex<[CGEventRequest]>([])
+            let output = CGEventOutput(
+                currentMouseLocation: { CGPoint(x: 100, y: 100) },
+                postEvent: { request in posted.withLock { $0.append(request) } }
+            )
+            var configuration = PaddrConfiguration.default
+            configuration.left.mode = .dpad
+            configuration.left.dpadKeys.up = TapBindingCatalog.leftMouseButton
+            configuration.right.mode = .mouse
+            configuration.right.sensitivity = 1
+            configuration.right.mouseDeadzone = 0
+            configuration.right.pointerSmoothingEnabled = false
+            configuration.gripTouch.right = TapBindingCatalog.leftMouseButton
+
+            var handoffWithMove = sensorRuntimeReport(tick: 12_000, grips: 0x1000_0000, padHeld: false)
+            // Right pad touched and moved +1000 raw X from previous frame's touch at 0.
+            var touchBoth = sensorRuntimeReport(tick: 8_000, grips: 0, padHeld: true)
+            // Set right pad touched bit (0x0020_0000) in bytes[2..5].
+            touchBoth[4] |= 0x20
+            handoffWithMove[4] |= 0x20
+            write(2000, to: &handoffWithMove, at: 24)
+
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(sensorRuntimeReport(tick: 4_000), at: 4_000_000),
+                .report(touchBoth, at: 8_000_000),
+                .report(handoffWithMove, at: 12_000_000),
+                .report(sensorRuntimeReport(tick: 16_000), at: 16_000_000),
+            ])
+
+            _ = try run(
+                configuration: configuration,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: EventRecorder()
+            )
+
+            let mouseKinds = posted.withLock { requests in
+                requests.compactMap { request -> String? in
+                    guard case let .mouse(kind, _, _, _, _, _) = request else { return nil }
+                    switch kind {
+                    case .leftDown: return "leftDown"
+                    case .leftDragged: return "leftDragged"
+                    case .leftUp: return "leftUp"
+                    case .moved: return "moved"
+                    case .rightDown, .rightDragged, .rightUp: return "right"
+                    }
+                }
+            }
+            XCTAssertEqual(mouseKinds, ["leftDown", "leftDragged", "leftUp"])
+        }
+
+        // Different bindings in the same frame still emit release before press.
+        do {
+            let clock = ManualUptimeClock()
+            let output = RecordingOutput()
+            var configuration = PaddrConfiguration.default
+            configuration.left.mode = .dpad
+            configuration.left.dpadKeys.up = "w"
+            configuration.rearButtons.l4 = "d"
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(rearReport(0, padHeld: true), at: 10),
+                .report(rearReport(0x20000, padHeld: false), at: 20),
+                .report(neutralReport(), at: 30),
+            ])
+
+            _ = try run(
+                configuration: configuration,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: EventRecorder()
+            )
+
+            XCTAssertEqual(output.actions, [
+                .key(wKey, isPressed: true),
+                .key(wKey, isPressed: false),
+                .key(dKey, isPressed: true),
+                .key(dKey, isPressed: false),
+            ])
+        }
+    }
+
+    func testGyroContactStartingDuringCalibrationRequiresRetouchWithoutAffectingGripBinding() throws {
+        let clock = ManualUptimeClock()
+        let output = RecordingOutput()
+        let events = EventRecorder()
+        let gate = OutputGate(enabled: true)
+        var configuration = PaddrConfiguration.default
+        configuration.gyro = GyroConfiguration(
+            enabled: true,
+            activation: .rightGrip,
+            sensitivity: 10,
+            verticalScale: 1,
+            horizontalScale: 1,
+            holdingAngleDegrees: 0,
+            horizontalUsesTilt: false,
+            smoothing: 0,
+            noiseThreshold: 0
+        )
+        configuration.gripTouch.right = "space"
+        let rightGrip: UInt32 = 0x1000_0000
+        var steps: [ScriptedHID.Step] = [
+            .report(sensorRuntimeReport(tick: 0), at: 0),
+            .perform { gate.requestGyroCalibration() },
+            .wake(at: 4_000_000),
+        ]
+        // First half of calibration untouched, second half touched and held through completion.
+        for index in 1 ... 60 {
+            steps.append(.report(sensorRuntimeReport(tick: UInt32(index * 4000)), at: UInt64(index) * 4_000_000))
+        }
+        for index in 61 ... 130 {
+            steps.append(.report(
+                sensorRuntimeReport(tick: UInt32(index * 4000), grips: rightGrip),
+                at: UInt64(index) * 4_000_000
+            ))
+        }
+        // Motion while still holding the same grip contact from calibration must NOT move the mouse.
+        for index in 131 ... 136 {
+            steps.append(.report(
+                sensorRuntimeReport(tick: UInt32(index * 4000), grips: rightGrip, gyroY: 164),
+                at: UInt64(index) * 4_000_000
+            ))
+        }
+        // Release grip, then retouch and rotate: aiming should start only after retouch.
+        steps.append(.report(sensorRuntimeReport(tick: 137 * 4000), at: 137 * 4_000_000))
+        steps.append(.report(sensorRuntimeReport(tick: 138 * 4000, grips: rightGrip), at: 138 * 4_000_000))
+        steps.append(.report(sensorRuntimeReport(tick: 139 * 4000, grips: rightGrip, gyroY: 164), at: 139 * 4_000_000))
+        steps.append(.report(sensorRuntimeReport(tick: 140 * 4000), at: 140 * 4_000_000))
+        steps.append(.stop)
+
+        _ = try run(
+            configuration: configuration,
+            outputGate: gate,
+            hid: ScriptedHID(clock: clock, steps: steps),
+            clock: clock,
+            output: output,
+            events: events
+        )
+
+        let space = try KeyCatalog.resolve("space")
+        let mouseMovesBeforeRelease = output.actions.prefix { $0 != .key(space, isPressed: false) }
+            .filter { if case .mouseMove = $0 { true } else { false } }
+        let mouseMovesAfterRetouch = output.actions.drop(while: { $0 != .key(space, isPressed: false) })
+            .filter { if case .mouseMove = $0 { true } else { false } }
+        XCTAssertTrue(mouseMovesBeforeRelease.isEmpty)
+        XCTAssertEqual(mouseMovesAfterRetouch.count, 1)
+        // Independent grip key binding still fired twice (during calibration and on retouch).
+        XCTAssertEqual(output.actions.filter { $0 == .key(space, isPressed: true) }.count, 2)
+        XCTAssertEqual(output.actions.filter { $0 == .key(space, isPressed: false) }.count, 2)
+    }
+
     private func run(
         configuration: PaddrConfiguration = .default,
         observeOnly: Bool = false,
