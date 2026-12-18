@@ -19,6 +19,7 @@ public final class MappingLabController {
     public private(set) var isPresented = false
     public private(set) var isActive = false
     public private(set) var isControllerConnected = false
+    public private(set) var isInputMonitoringGranted = true
     public private(set) var draftConfiguration: PaddrConfiguration
     public private(set) var snapshot: MappingLabSnapshot
     public private(set) var publishedUpdateCount = 0
@@ -26,6 +27,8 @@ public final class MappingLabController {
     @ObservationIgnored private let reportTap: LiveControllerReportTap?
     @ObservationIgnored private let worker: LabWorker
     @ObservationIgnored private let uptimeNanoseconds: @Sendable () -> UInt64
+    @ObservationIgnored private var activeEpoch: UInt64 = 0
+    @ObservationIgnored private var pendingFlushTask: Task<Void, Never>?
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
 
     public init(
@@ -50,11 +53,19 @@ public final class MappingLabController {
     }
 
     /// Opens the lab against the current unsaved draft. Must only be called while
-    /// real output is disabled.
-    public func open(draft: PaddrConfiguration, controllerConnected: Bool) {
+    /// real output is disabled and fully idle.
+    public func open(
+        draft: PaddrConfiguration,
+        controllerConnected: Bool,
+        inputMonitoringGranted: Bool = true
+    ) {
+        pendingFlushTask?.cancel()
+        pendingFlushTask = nil
         draftConfiguration = draft
         isControllerConnected = controllerConnected
-        let initialSnapshot = worker.activate(configuration: draft)
+        isInputMonitoringGranted = inputMonitoringGranted
+        let (initialSnapshot, epoch) = worker.activate(configuration: draft)
+        activeEpoch = epoch
         snapshot = initialSnapshot
         isPresented = true
         isActive = true
@@ -62,24 +73,24 @@ public final class MappingLabController {
         if let reportTap {
             let worker = self.worker
             reportTap.setHandler { [weak self] state, receivedAt in
-                guard let delay = worker.process(state, at: receivedAt) else { return }
+                guard let delay = worker.process(state, at: receivedAt, forEpoch: epoch) else { return }
                 Task { @MainActor [weak self] in
-                    if delay > 0 {
-                        try? await Task.sleep(for: .nanoseconds(Int64(delay)))
-                    }
-                    self?.flushWorkerSnapshot()
+                    self?.scheduleFlush(delayNanoseconds: delay, forEpoch: epoch)
                 }
             }
         }
-        startExpiryMonitor()
+        startExpiryMonitor(forEpoch: epoch)
     }
 
     /// Closes the lab, detaches the passive report tap, and stops all UI updates.
     public func close() {
         reportTap?.setHandler(nil)
+        pendingFlushTask?.cancel()
+        pendingFlushTask = nil
         expiryTask?.cancel()
         expiryTask = nil
-        let resetSnapshot = worker.deactivate()
+        let (resetSnapshot, epoch) = worker.deactivate()
+        activeEpoch = epoch
         isPresented = false
         isActive = false
         snapshot = resetSnapshot
@@ -102,6 +113,10 @@ public final class MappingLabController {
             let reset = worker.resetSession()
             publishSnapshot(reset)
         }
+    }
+
+    public func setInputMonitoringGranted(_ granted: Bool) {
+        isInputMonitoringGranted = granted
     }
 
     /// Resets the simulated pointer/scroll target and action feed without disarming.
@@ -135,7 +150,9 @@ public final class MappingLabController {
     /// blockers, held outputs, and simulated pointer/scroll state.
     public var accessibilityLiveSummary: String {
         var parts: [String] = ["Draft only, no input sent to macOS."]
-        if !isControllerConnected, snapshot.reportCount == 0 {
+        if !isInputMonitoringGranted {
+            parts.append("Input Monitoring is needed to read your controller.")
+        } else if !isControllerConnected, snapshot.reportCount == 0 {
             parts.append("Controller not connected.")
         } else if !snapshot.isArmed {
             let reasons = snapshot.blockers.map(Self.blockerDescription).joined(separator: ", ")
@@ -144,6 +161,9 @@ public final class MappingLabController {
             } else {
                 parts.append("Waiting for neutral: \(reasons).")
             }
+        } else if !snapshot.blockers.isEmpty {
+            let guidance = snapshot.blockers.map(Self.blockerDescription).joined(separator: ", ")
+            parts.append("Ready. \(guidance).")
         } else {
             parts.append("Ready.")
         }
@@ -213,10 +233,24 @@ public final class MappingLabController {
         }
     }
 
-    private func flushWorkerSnapshot() {
-        guard isActive else { return }
+    private func scheduleFlush(delayNanoseconds: UInt64, forEpoch epoch: UInt64) {
+        guard isActive, activeEpoch == epoch else { return }
+        if delayNanoseconds == 0 {
+            flushWorkerSnapshot(forEpoch: epoch)
+            return
+        }
+        pendingFlushTask?.cancel()
+        pendingFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .nanoseconds(Int64(delayNanoseconds)))
+            guard !Task.isCancelled else { return }
+            self?.flushWorkerSnapshot(forEpoch: epoch)
+        }
+    }
+
+    private func flushWorkerSnapshot(forEpoch epoch: UInt64) {
+        guard isActive, activeEpoch == epoch else { return }
         let now = uptimeNanoseconds()
-        let latest = worker.consumePendingSnapshot(at: now)
+        guard let latest = worker.consumePendingSnapshot(at: now, forEpoch: epoch) else { return }
         publishSnapshot(latest)
     }
 
@@ -226,15 +260,16 @@ public final class MappingLabController {
         publishedUpdateCount += 1
     }
 
-    private func startExpiryMonitor() {
+    private func startExpiryMonitor(forEpoch epoch: UInt64) {
         expiryTask?.cancel()
         expiryTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled, let self, self.isActive else { return }
+                guard !Task.isCancelled, let self, self.isActive, self.activeEpoch == epoch else { return }
                 let now = self.uptimeNanoseconds()
-                let updated = self.worker.expire(at: now)
-                self.publishSnapshot(updated)
+                if let updated = self.worker.expire(at: now, forEpoch: epoch) {
+                    self.publishSnapshot(updated)
+                }
             }
         }
     }
@@ -245,6 +280,9 @@ public final class MappingLabController {
         }
         if pad.insideDeadzone {
             return "\(label): touched inside neutral region."
+        }
+        if pad.insideCenterTapZone {
+            return "\(label): touching inside center tap zone."
         }
         if pad.mode == .dpad, let binding = pad.wouldBeBinding {
             let zoneNames = pad.activeZones.map(\.rawValue).sorted().joined(separator: ", ")
@@ -257,6 +295,7 @@ public final class MappingLabController {
 private final class LabWorker: Sendable {
     private struct State: ~Copyable {
         var session: MappingLabSession
+        var epoch: UInt64 = 0
         var isActive = false
         var pendingPublishScheduled = false
         var lastPublishUptime: UInt64 = 0
@@ -270,22 +309,24 @@ private final class LabWorker: Sendable {
         self.publishIntervalNanoseconds = publishIntervalNanoseconds
     }
 
-    func activate(configuration: PaddrConfiguration) -> MappingLabSnapshot {
+    func activate(configuration: PaddrConfiguration) -> (MappingLabSnapshot, UInt64) {
         state.withLock { state in
+            state.epoch &+= 1
             state.isActive = true
             state.pendingPublishScheduled = false
             state.lastPublishUptime = 0
             state.session = MappingLabSession(configuration: configuration)
-            return state.session.snapshot
+            return (state.session.snapshot, state.epoch)
         }
     }
 
-    func deactivate() -> MappingLabSnapshot {
+    func deactivate() -> (MappingLabSnapshot, UInt64) {
         state.withLock { state in
+            state.epoch &+= 1
             state.isActive = false
             state.pendingPublishScheduled = false
             state.session.resetSession()
-            return state.session.snapshot
+            return (state.session.snapshot, state.epoch)
         }
     }
 
@@ -317,26 +358,36 @@ private final class LabWorker: Sendable {
         }
     }
 
-    func expire(at now: UInt64) -> MappingLabSnapshot {
+    func expire(at now: UInt64, forEpoch epoch: UInt64) -> MappingLabSnapshot? {
         state.withLock { state in
+            guard state.isActive, state.epoch == epoch else { return nil }
             state.session.expire(at: now)
             return state.session.snapshot
         }
     }
 
     /// Processes a live HID report on the background tap thread. Returns `nil` if
-    /// the lab is inactive or a throttled UI flush is already scheduled; otherwise
-    /// returns the delay in nanoseconds before the next `@MainActor` snapshot flush.
-    func process(_ controllerState: TritonControllerState, at now: UInt64) -> UInt64? {
+    /// the lab is inactive, the closure belongs to a previous open cycle, or a
+    /// throttled UI flush is already scheduled; otherwise returns the delay in
+    /// nanoseconds before the next `@MainActor` snapshot flush.
+    func process(
+        _ controllerState: TritonControllerState,
+        at now: UInt64,
+        forEpoch epoch: UInt64
+    ) -> UInt64? {
         state.withLock { state in
-            guard state.isActive else { return nil }
+            guard state.isActive, state.epoch == epoch else { return nil }
             _ = state.session.process(controllerState, at: now)
             guard !state.pendingPublishScheduled else { return nil }
             state.pendingPublishScheduled = true
-            if state.lastPublishUptime > 0,
-               now >= state.lastPublishUptime,
-               now - state.lastPublishUptime < publishIntervalNanoseconds {
-                return publishIntervalNanoseconds - (now - state.lastPublishUptime)
+            if state.lastPublishUptime > 0 {
+                if now < state.lastPublishUptime {
+                    return publishIntervalNanoseconds
+                }
+                let elapsed = now - state.lastPublishUptime
+                if elapsed < publishIntervalNanoseconds {
+                    return publishIntervalNanoseconds - elapsed
+                }
             }
             return 0
         }
@@ -352,8 +403,9 @@ private final class LabWorker: Sendable {
         }
     }
 
-    func consumePendingSnapshot(at now: UInt64) -> MappingLabSnapshot {
+    func consumePendingSnapshot(at now: UInt64, forEpoch epoch: UInt64) -> MappingLabSnapshot? {
         state.withLock { state in
+            guard state.isActive, state.epoch == epoch else { return nil }
             state.pendingPublishScheduled = false
             state.lastPublishUptime = now
             return state.session.snapshot

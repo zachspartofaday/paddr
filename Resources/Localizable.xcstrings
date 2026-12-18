@@ -378,6 +378,7 @@
         }
       }
     },
+    "Center tap zone": {},
     "Changes to “%arg” will be lost if you quit without saving.": {
       "comment": "Unsaved-quit warning; the argument is the active profile name."
     },
@@ -906,6 +907,7 @@
       }
     },
     "Ignores rotation slower than this rate after stationary calibration.": {},
+    "Inactive": {},
     "Input Monitoring": {
       "comment": "Permission tile title for the Input Monitoring grant.",
       "localizations": {
@@ -2405,6 +2407,7 @@
     "Wait for mapped input to release": {
       "comment": "Readiness action shown while mapped output is being released."
     },
+    "Wait for mapped output to finish releasing before testing your draft": {},
     "Wait for the current profile operation to finish before calibrating.": {
       "comment": "Controller sensor settings, calibration guidance, or information popover.",
       "extractionState": "manual"

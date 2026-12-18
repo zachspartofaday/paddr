@@ -293,7 +293,9 @@ struct ApplyBarView: View {
                 .fixedSize()
                 .disabled(!model.canOpenMappingLab)
                 .keyboardShortcut("t", modifiers: [.command, .shift])
-                .help(model.isEnabled
+                .help(model.readiness.output == .releasing
+                    ? Text("Wait for mapped output to finish releasing before testing your draft")
+                    : model.isEnabled
                     ? Text("Turn off Enable output to test your draft in Live Mapping Lab")
                     : Text("Test your current draft with live controller input without sending events to macOS"))
                 .paddrAccessibilityID("lab", "open")

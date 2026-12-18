@@ -188,6 +188,120 @@ final class MappingLabPresentationTests: XCTestCase {
         XCTAssertFalse(model.mappingLab.isPresented)
     }
 
+    func testMappingLabBlocksOpeningWhileOutputIsReleasingAndReportsPermissionAndLiveBlockersToVoiceOver() async throws {
+        var doc = ConfigurationProfileDocument.default
+        var custom = PaddrConfiguration.default
+        custom.gyro.enabled = true
+        let editable = try doc.createProfile(named: "SafetyLab", configuration: custom)
+        try doc.activateProfile(id: editable.id)
+        let loadedDoc = doc
+
+        let model = PaddrMenuModel(dependencies: MenuDependencies(
+            session: LabFixtureSession(),
+            loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+            saveProfiles: { _ in },
+            probeReceiver: { "Fake puck" },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .denied },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+        let initialized = await waitUntil { model.isInitialized }
+        XCTAssertTrue(initialized)
+
+        // With Input Monitoring denied, VoiceOver summary explains permission requirement directly.
+        XCTAssertTrue(model.openMappingLab())
+        XCTAssertTrue(
+            model.mappingLab.accessibilityLiveSummary.contains("Input Monitoring is needed to read your controller.")
+        )
+
+        // When armed with gyro enabled and calibration needed, VoiceOver summary includes live gyro guidance.
+        model.mappingLab.setInputMonitoringGranted(true)
+        let motion = TritonMotionSample(
+            angularVelocity: .zero,
+            acceleration: SIMD3(0, 9.81, 0),
+            sensorTimestamp: .microseconds(10_000),
+            timestampNanoseconds: 10_000_000
+        )
+        model.mappingLab.injectSimulatedState(
+            TritonControllerState(
+                pads: TrackpadPair(
+                    left: TrackpadSample(isTouched: false, isClicked: false, x: 0, y: 0, pressure: 0, timestampNanoseconds: 10_000_000),
+                    right: TrackpadSample(isTouched: false, isClicked: false, x: 0, y: 0, pressure: 0, timestampNanoseconds: 10_000_000)
+                ),
+                rearButtons: TritonRearButtonState(),
+                grips: TritonGripState(),
+                motion: motion
+            ),
+            at: 10_000_000
+        )
+        XCTAssertTrue(
+            model.mappingLab.accessibilityLiveSummary.contains("calibrate lab gyro to preview aiming")
+        )
+        model.closeMappingLab()
+
+        // While output is releasing after disabling an active session, Live Mapping Lab must not open.
+        let releasingSession = LabFixtureSession()
+        let releasingModel = PaddrMenuModel(dependencies: MenuDependencies(
+            session: releasingSession,
+            loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+            saveProfiles: { _ in },
+            probeReceiver: { "Fake puck" },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+        let ready = await waitUntil { releasingModel.isInitialized && releasingModel.controllerConnected }
+        XCTAssertTrue(ready)
+
+        releasingModel.isEnabled = true
+        releasingModel.isEnabled = false
+        XCTAssertEqual(releasingModel.readiness.output, .releasing)
+        XCTAssertFalse(
+            releasingModel.canOpenMappingLab,
+            "Must not open lab while real macOS outputs are still releasing"
+        )
+        XCTAssertFalse(releasingModel.openMappingLab())
+    }
+
+    func testRapidCloseReopenIsolatesEpochsAndThrottlesClockOverlap() async throws {
+        let tap = LiveControllerReportTap()
+        let clock = Mutex<UInt64>(100_000_000)
+        let controller = MappingLabController(
+            reportTap: tap,
+            publishIntervalNanoseconds: 50_000_000,
+            uptimeNanoseconds: { clock.withLock { $0 } }
+        )
+
+        var draft = PaddrConfiguration.default
+        draft.left.mode = .dpad
+        draft.left.dpadKeys.up = "w"
+
+        controller.open(draft: draft, controllerConnected: true)
+        tap.emit(makeState(timestamp: 100_000_000), at: 100_000_000)
+        let firstPublish = await waitUntil { controller.publishedUpdateCount == 1 }
+        XCTAssertTrue(firstPublish)
+
+        // Clock advances on MainActor (lastPublishUptime == 100_000_000); emit a report whose
+        // HID timestamp is slightly earlier (99_900_000) -> must still honor throttle instead of flushing at 0 delay.
+        tap.emit(makeState(timestamp: 99_900_000, left: (true, false, 0, 28_000)), at: 99_900_000)
+        // Immediately close and reopen before the 50ms flush fires.
+        controller.close()
+        controller.open(draft: draft, controllerConnected: true)
+        let updatesAtReopen = controller.publishedUpdateCount
+
+        // Wait past the 50ms flush window from Session 1: stale Session 1 flush must NOT publish into Session 2.
+        try? await Task.sleep(for: .milliseconds(70))
+        XCTAssertEqual(
+            controller.publishedUpdateCount,
+            updatesAtReopen,
+            "Cancelled Session 1 flush must not publish or disturb Session 2"
+        )
+        XCTAssertFalse(controller.snapshot.isArmed)
+        controller.close()
+    }
+
     private func accessibilityText(_ object: AnyObject, _ attribute: String) -> String? {
         guard let object = object as? NSObject else { return nil }
         let selector = NSSelectorFromString(attribute)

@@ -57,6 +57,7 @@ public struct MappingLabPadState: Equatable, Sendable {
     /// Normalized vertical pad coordinate in `[-1, 1]` (+Y up).
     public let normalizedY: Double
     public let insideDeadzone: Bool
+    public let insideCenterTapZone: Bool
     public let activeZones: Set<ButtonZone>
     public let wouldBeBinding: String?
 
@@ -68,6 +69,7 @@ public struct MappingLabPadState: Equatable, Sendable {
         normalizedX: Double = 0,
         normalizedY: Double = 0,
         insideDeadzone: Bool = false,
+        insideCenterTapZone: Bool = false,
         activeZones: Set<ButtonZone> = [],
         wouldBeBinding: String? = nil
     ) {
@@ -78,6 +80,7 @@ public struct MappingLabPadState: Equatable, Sendable {
         self.normalizedX = normalizedX
         self.normalizedY = normalizedY
         self.insideDeadzone = insideDeadzone
+        self.insideCenterTapZone = insideCenterTapZone
         self.activeZones = activeZones
         self.wouldBeBinding = wouldBeBinding
     }
@@ -227,23 +230,7 @@ public struct MappingLabSession: Sendable {
     }
 
     public mutating func expire(at now: UInt64) {
-        sensorObservation.expire(at: now)
-        snapshot.motionAvailable = sensorObservation.motionAvailable
-        if sensorObservation.grips == nil {
-            snapshot.grips = TritonGripState()
-        }
-        if var currentEpoch = epoch {
-            if sensorObservation.grips == nil {
-                var releases: [TrackpadOutputAction] = []
-                for (source, action) in currentEpoch.gripMapper.releaseAndReset() {
-                    releases += currentEpoch.arbiter.process([action], from: source)
-                }
-                recordActions(releases, arbiter: currentEpoch.arbiter)
-            }
-            currentEpoch.gyroMapper.expire(at: now)
-            epoch = currentEpoch
-            snapshot.gyroStatus = currentEpoch.gyroMapper.status
-        }
+        expireSensors(at: now)
         if let lastState = lastStateReportUptime,
            now >= lastState,
            now - lastState >= TrackpadRuntime.controllerLossDeadlineNanoseconds {
@@ -257,22 +244,23 @@ public struct MappingLabSession: Sendable {
         at now: UInt64
     ) -> [TrackpadOutputAction] {
         let timestamp = state.pads.left.timestampNanoseconds
+        expireSensors(at: now)
         guard now >= timestamp,
               now - timestamp < TrackpadRuntime.controllerLossDeadlineNanoseconds else {
-            expire(at: now)
+            resetSession()
             return []
         }
 
         if let lastState = lastStateReportUptime,
-           timestamp >= lastState,
-           timestamp - lastState >= TrackpadRuntime.controllerLossDeadlineNanoseconds {
+           (now >= lastState && now - lastState >= TrackpadRuntime.controllerLossDeadlineNanoseconds)
+           || (timestamp >= lastState && timestamp - lastState >= TrackpadRuntime.controllerLossDeadlineNanoseconds) {
             resetSession()
         }
         lastStateReportUptime = timestamp
         snapshot.reportCount += 1
 
         sensorObservation.observe(state, at: now)
-        sensorObservation.expire(at: now)
+        expireSensors(at: now)
         snapshot.grips = sensorObservation.grips ?? TritonGripState()
         snapshot.motionAvailable = sensorObservation.motionAvailable
         snapshot.pressedRearButtons = Set(RearButton.allCases.filter { state.rearButtons.isPressed($0) })
@@ -365,6 +353,33 @@ public struct MappingLabSession: Sendable {
         return actions
     }
 
+    private mutating func expireSensors(at now: UInt64) {
+        sensorObservation.expire(at: now)
+        snapshot.motionAvailable = sensorObservation.motionAvailable
+        if sensorObservation.grips == nil {
+            snapshot.grips = TritonGripState()
+        }
+        if var currentEpoch = epoch {
+            if sensorObservation.grips == nil {
+                var releases: [TrackpadOutputAction] = []
+                for (source, action) in currentEpoch.gripMapper.releaseAndReset() {
+                    releases += currentEpoch.arbiter.process([action], from: source)
+                }
+                recordActions(releases, arbiter: currentEpoch.arbiter)
+            }
+            currentEpoch.gyroMapper.expire(at: now)
+            epoch = currentEpoch
+            snapshot.gyroStatus = currentEpoch.gyroMapper.status
+            if currentEpoch.isArmed {
+                snapshot.blockers = computeLiveBlockers(
+                    epoch: currentEpoch,
+                    leftPad: snapshot.leftPad,
+                    rightPad: snapshot.rightPad
+                )
+            }
+        }
+    }
+
     private mutating func rebuildEpoch(for nextConfiguration: PaddrConfiguration) {
         let preservedPointer = MappingLabPointerState(
             cursorX: snapshot.pointer.cursorX,
@@ -442,14 +457,16 @@ public struct MappingLabSession: Sendable {
     ) -> MappingLabPadState {
         let normalizedX = min(max(Double(sample.x) / 32_768.0, -1), 1)
         let normalizedY = min(max(Double(sample.y) / 32_768.0, -1), 1)
+        let insideCenterTapZone = sample.isTouched
+            && config.mode == .mouse
+            && config.mouseDeadzone > 0
+            && PadMapper.isInsideMouseDeadzone(sample, deadzone: config.mouseDeadzone)
         let insideDeadzone: Bool
         switch config.mode {
         case .disabled, .scroll:
             insideDeadzone = false
         case .mouse:
-            insideDeadzone = sample.isTouched
-                && config.mouseDeadzone > 0
-                && PadMapper.isInsideMouseDeadzone(sample, deadzone: config.mouseDeadzone)
+            insideDeadzone = config.centerTapTrackingMode == .coupled && insideCenterTapZone
         case .dpad:
             insideDeadzone = sample.isTouched
                 && PadMapper.activeButtonZones(
@@ -477,6 +494,7 @@ public struct MappingLabSession: Sendable {
             normalizedX: normalizedX,
             normalizedY: normalizedY,
             insideDeadzone: insideDeadzone,
+            insideCenterTapZone: insideCenterTapZone,
             activeZones: activeZones,
             wouldBeBinding: wouldBeBinding
         )

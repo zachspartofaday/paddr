@@ -266,6 +266,58 @@ final class MappingLabTests: XCTestCase {
         XCTAssertEqual(lab.snapshot.leftPad.wouldBeBinding, "m")
     }
 
+    func testMappingLabExpiresStaleGripsGyroBlockersAndDistinguishesDecoupledCenterTap() {
+        var config = PaddrConfiguration.default
+        config.left.mode = .mouse
+        config.left.mouseDeadzone = 0.35
+        config.left.centerTapTrackingMode = .decoupled
+        config.gripTouch.left = "e"
+        config.gyro.enabled = true
+        config.gyro.activation = .rightGrip
+
+        var lab = MappingLabSession(configuration: config)
+        let motion = TritonMotionSample(
+            angularVelocity: .zero,
+            acceleration: SIMD3(0, 9.81, 0),
+            sensorTimestamp: .microseconds(10_000),
+            timestampNanoseconds: 10_000_000
+        )
+        _ = lab.process(makeState(timestamp: 10_000_000, motion: motion), at: 10_000_000)
+        XCTAssertTrue(lab.snapshot.isArmed)
+        XCTAssertTrue(lab.snapshot.blockers.contains(.gyroCalibrationNeeded))
+
+        // Touch inside decoupled mouse center circle: center tap zone, NOT neutral deadzone!
+        _ = lab.process(
+            makeState(
+                timestamp: 20_000_000,
+                left: (true, false, 1_000, 1_000),
+                grips: TritonGripState(leftTouched: true, rightTouched: false)
+            ),
+            at: 20_000_000
+        )
+        XCTAssertFalse(lab.snapshot.leftPad.insideDeadzone, "Decoupled pointer tracks inside center circle")
+        XCTAssertTrue(lab.snapshot.leftPad.insideCenterTapZone)
+        XCTAssertEqual(lab.snapshot.heldOutputs, ["e"])
+
+        // 200ms gap arrives with queued stale report (50ms) at now = 250ms:
+        // pre-observation expiry must release the held grip and update gyro blocker to unavailable.
+        _ = lab.process(
+            makeState(
+                timestamp: 50_000_000,
+                grips: TritonGripState(leftTouched: true, rightTouched: false)
+            ),
+            at: 250_000_000
+        )
+        XCTAssertTrue(lab.snapshot.heldOutputs.isEmpty, "Stale grip must release instead of staying stuck")
+        XCTAssertEqual(lab.snapshot.gyroStatus, .unavailable)
+        XCTAssertTrue(lab.snapshot.blockers.contains(.gyroMotionUnavailable))
+        XCTAssertFalse(lab.snapshot.blockers.contains(.gyroCalibrationNeeded))
+
+        // Report older than 1s resets and disarms the lab session (matching TrackpadRuntime).
+        _ = lab.process(makeState(timestamp: 100_000_000), at: 1_200_000_000)
+        XCTAssertFalse(lab.snapshot.isArmed)
+    }
+
     private func makeState(
         timestamp: UInt64,
         left: (Bool, Bool, Int16, Int16) = (false, false, 0, 0),

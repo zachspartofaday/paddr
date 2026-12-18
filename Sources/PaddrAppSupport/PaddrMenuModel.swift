@@ -95,7 +95,12 @@ public final class PaddrMenuModel {
     public private(set) var batteryStatus: ControllerBatteryStatus?
     public private(set) var sensorStatus: ControllerSensorStatus?
     public private(set) var accessibilityTrusted = false
-    public private(set) var inputMonitoringGranted = false
+    public private(set) var inputMonitoringGranted = false {
+        didSet {
+            mappingLab.setInputMonitoringGranted(inputMonitoringGranted)
+        }
+    }
+
     public private(set) var status: MenuStatus = .off
     public private(set) var reportCount = 0
     public private(set) var actionCount = 0
@@ -248,12 +253,14 @@ public final class PaddrMenuModel {
     }
 
     /// Live Mapping Lab is available whenever Paddr is initialized and live macOS
-    /// output is turned off.
+    /// output is fully idle (not enabled and not releasing held inputs).
     public var canOpenMappingLab: Bool {
         terminationState == .idle
             && !terminationDecisionInProgress
             && isInitialized
             && !isEnabled
+            && !isReleasingOutput
+            && !isStoppingReplacedSession
     }
 
     /// Opens Live Mapping Lab against the current draft without enabling output or
@@ -261,7 +268,11 @@ public final class PaddrMenuModel {
     @discardableResult
     public func openMappingLab() -> Bool {
         guard canOpenMappingLab else { return false }
-        mappingLab.open(draft: configuration, controllerConnected: controllerConnected)
+        mappingLab.open(
+            draft: configuration,
+            controllerConnected: controllerConnected,
+            inputMonitoringGranted: inputMonitoringGranted
+        )
         return true
     }
 

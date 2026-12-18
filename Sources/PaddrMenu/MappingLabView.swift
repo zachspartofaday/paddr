@@ -284,6 +284,11 @@ struct MappingLabView: View {
         appearance: PaddrAppearance
     ) -> some View {
         HStack(spacing: PaddrStyle.Spacing.s1) {
+            if active, appearance.usesShapeDifferentiation {
+                Image(systemName: "circle.fill")
+                    .font(.system(size: 6))
+                    .accessibilityHidden(true)
+            }
             Text(verbatim: label)
                 .paddrTypography(.bindingPlate)
             if let detail {
@@ -305,6 +310,8 @@ struct MappingLabView: View {
                     lineWidth: appearance.strokeWidth
                 )
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(active ? Text("Active") : Text("Inactive"))
     }
 
     private var gyroStatusLabel: String {
@@ -395,6 +402,7 @@ private struct MappingLabPadCanvas: View {
                             )
                     }
                 }
+                .clipShape(PaddrPadShape())
             }
             .frame(width: PaddrStyle.Metrics.zoneMapWidth, height: PaddrStyle.Metrics.zoneMapHeight)
             .frame(maxWidth: .infinity)
@@ -440,11 +448,8 @@ private struct MappingLabPadCanvas: View {
     }
 
     private func touchPoint(in size: CGSize) -> CGPoint {
-        let inset: CGFloat = 14
-        let usableWidth = max(1, size.width - inset * 2)
-        let usableHeight = max(1, size.height - inset * 2)
-        let x = inset + CGFloat((pad.normalizedX + 1) * 0.5) * usableWidth
-        let y = inset + CGFloat((1 - pad.normalizedY) * 0.5) * usableHeight
+        let x = CGFloat((pad.normalizedX + 1) * 0.5) * size.width
+        let y = CGFloat((1 - pad.normalizedY) * 0.5) * size.height
         return CGPoint(x: x, y: y)
     }
 
@@ -460,6 +465,7 @@ private struct MappingLabPadCanvas: View {
     private var padCaption: LocalizedStringResource {
         guard pad.isTouched else { return "Idle" }
         if pad.insideDeadzone { return "Inside neutral region" }
+        if pad.insideCenterTapZone { return "Center tap zone" }
         if let binding = pad.wouldBeBinding {
             return "Would send: \(binding)"
         }
