@@ -5536,6 +5536,80 @@ final class MenuModelTests: XCTestCase {
         }
     }
 
+    func testReloadFailedStopRestartsReleaseRetryAndDeniedInputMonitoringAvoidsSessionChurn() async throws {
+        // M1(a)+(b): reloadProfilesFromDisk encountering a .failed stop outcome must keep
+        // readiness Releasing, avoid stranding lifecycleTask/isSearchingForPuck, and restart
+        // lifecycle so TrackpadSession retries releasing held outputs.
+        do {
+            let (document, _, _) = try twoProfileDocument()
+            let loadedDoc = document
+            let session = GatedSession()
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    throw PaddrError.configurationConflict("Changed on disk")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.isEnabled = true
+            await session.armOutput()
+            await waitUntil(model: model) { model.status == .active }
+
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await waitUntil(model: model) { model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+
+            let startsBeforeReload = await session.startCount
+            await session.setStopOutcome(.failed("Could not release held outputs"))
+            XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            await waitUntil(model: model) { await session.startCount == startsBeforeReload + 1 }
+
+            XCTAssertFalse(model.isEnabled)
+            XCTAssertEqual(model.readiness.output, .releasing)
+            guard case .failure(.output) = model.status else {
+                return XCTFail("Expected output failure after failed reload stop, got \(model.status)")
+            }
+        }
+
+        // L4: when read-only IORegistry probe finds the puck while Input Monitoring is denied,
+        // Paddr reports the puck as connected without launching doomed live HID sessions every second.
+        do {
+            let state = ModelDependencyState()
+            state.receiver = "Valve 0x28DE:0x1304"
+            state.accessibilityGranted = true
+            state.inputMonitoringAccess = .denied
+            let reconnectGate = ManualSleeper()
+            let session = GatedSession()
+            let model = PaddrMenuModel(dependencies: dependencies(
+                state: state,
+                session: session,
+                reconnectSleeper: reconnectGate
+            ))
+
+            await waitUntil(model: model) { model.isInitialized }
+            await reconnectGate.waitUntilStarted()
+
+            XCTAssertEqual(model.receiverDescription, "Valve 0x28DE:0x1304")
+            XCTAssertFalse(model.inputMonitoringGranted)
+            let deniedStartCount = await session.startCount
+            XCTAssertEqual(deniedStartCount, 0, "Must not churn live HID sessions while Input Monitoring is denied")
+
+            // Once Input Monitoring is granted, the next reconnect tick starts the session cleanly.
+            state.inputMonitoringAccess = .granted
+            reconnectGate.wake()
+            await waitUntil(model: model) { await session.startCount == 1 }
+            XCTAssertTrue(model.inputMonitoringGranted)
+        }
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,

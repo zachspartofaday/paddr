@@ -35,7 +35,7 @@ package enum CLICommandLineParser {
 
         var request = ParsedCLIRequest()
         var hasRuntimeOrMappingOption = false
-        var seenSingleValueOptions: Set<String> = []
+        var seenOptions: Set<String> = []
 
         func url(_ path: String) -> URL {
             URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
@@ -56,8 +56,8 @@ package enum CLICommandLineParser {
             }
         }
 
-        func recordSingleValueOption(_ option: String) throws {
-            guard seenSingleValueOptions.insert(option).inserted else {
+        func recordOption(_ option: String) throws {
+            guard seenOptions.insert(option).inserted else {
                 throw PaddrError.configuration("\(option) may only be specified once.")
             }
         }
@@ -81,9 +81,12 @@ package enum CLICommandLineParser {
                 return args[index]
             }
 
-            switch argument {
-            case "-h", "--help":
+            if argument == "-h" || argument == "--help" {
                 return ParsedCLIRequest(showHelp: true)
+            }
+            try recordOption(argument)
+
+            switch argument {
             case "--dry-run":
                 hasRuntimeOrMappingOption = true
                 request.dryRun = true
@@ -99,20 +102,15 @@ package enum CLICommandLineParser {
             case "--list-profiles":
                 request.listProfiles = true
             case "--select-profile":
-                try recordSingleValueOption(argument)
                 request.selectProfile = try nextValue()
             case "--profile-store":
-                try recordSingleValueOption(argument)
                 request.profileStoreURL = url(try nextValue())
             case "--config":
-                try recordSingleValueOption(argument)
                 request.configurationURL = url(try nextValue())
             case "--write-config":
-                try recordSingleValueOption(argument)
                 hasRuntimeOrMappingOption = true
                 request.writeConfigurationURL = url(try nextValue())
             case "--duration":
-                try recordSingleValueOption(argument)
                 hasRuntimeOrMappingOption = true
                 request.duration = try CLIDuration(argument: nextValue())
             case "--tap-max-ms":
@@ -323,6 +321,22 @@ package enum CLICommandLineParser {
         if request.dryRun, request.writeConfigurationURL != nil {
             throw PaddrError.configuration(
                 "--dry-run and --write-config cannot be combined."
+            )
+        }
+        if request.dryRun, request.showConfiguration {
+            throw PaddrError.configuration(
+                "--dry-run and --show-config cannot be combined."
+            )
+        }
+        if request.writeConfigurationURL != nil, request.showConfiguration {
+            throw PaddrError.configuration(
+                "--write-config and --show-config cannot be combined."
+            )
+        }
+        if request.writeConfigurationURL != nil,
+           request.observeOnly || request.duration != nil || request.verbose {
+            throw PaddrError.configuration(
+                "--write-config cannot be combined with runtime execution options."
             )
         }
 

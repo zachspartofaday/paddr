@@ -37,6 +37,12 @@ final class CLIArgumentParsingTests: XCTestCase {
             (["--select-profile", "Default", "--left-mode", "dpad"], "Profile list/select operations cannot be combined with runtime or mapping options."),
             (["--dry-run", "--write-config", "/tmp/out.json"], "--dry-run and --write-config cannot be combined."),
             (["--write-config", "/tmp/out.json", "--dry-run"], "--dry-run and --write-config cannot be combined."),
+            (["--dry-run", "--show-config"], "--dry-run and --show-config cannot be combined."),
+            (["--write-config", "/tmp/out.json", "--show-config"], "--write-config and --show-config cannot be combined."),
+            (["--write-config", "/tmp/out.json", "--observe-only"], "--write-config cannot be combined with runtime execution options."),
+            (["--write-config", "/tmp/out.json", "--duration", "5"], "--write-config cannot be combined with runtime execution options."),
+            (["--left-mode", "dpad", "--left-mode", "mouse"], "--left-mode may only be specified once."),
+            (["--dry-run", "--dry-run"], "--dry-run may only be specified once."),
         ]
 
         for (args, expectedMessage) in invalidInvocations {

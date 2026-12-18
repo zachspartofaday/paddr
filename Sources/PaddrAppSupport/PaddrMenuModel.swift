@@ -791,6 +791,7 @@ public final class PaddrMenuModel {
             }
             lifecycleEpoch &+= 1
             lifecycleTask?.cancel()
+            lifecycleTask = nil
             reconnectTask?.cancel()
             reconnectTask = nil
             reconnectStatusGeneration = nil
@@ -800,10 +801,18 @@ public final class PaddrMenuModel {
             clearControllerPresence()
             isRunning = false
             resolvePendingRelease()
+            sessionTeardownCount += 1
         }
         statusDidChange?()
 
         configurationTask = Task { [weak self] in
+            var releasedTeardown = false
+            let finishTeardownTracking: @MainActor () -> Void = { [weak self] in
+                guard shouldRestart, !releasedTeardown else { return }
+                releasedTeardown = true
+                self?.decrementSessionTeardownCount()
+            }
+            defer { finishTeardownTracking() }
             guard let self else { return }
             await initializationTask?.value
             guard configurationEpoch == operation, terminationState == .idle else {
@@ -812,9 +821,9 @@ public final class PaddrMenuModel {
                 return
             }
             if shouldRestart {
-                sessionTeardownCount += 1
                 let stopOutcome = await dependencies.session.stop()
-                sessionTeardownCount = max(0, sessionTeardownCount - 1)
+                recordStopOutcome(stopOutcome)
+                finishTeardownTracking()
                 guard configurationEpoch == operation, terminationState == .idle else {
                     recordConfigurationDidNotCommit(operation: operation)
                     clearConfigurationTask(operation: operation)
@@ -824,6 +833,11 @@ public final class PaddrMenuModel {
                     if isEnabled { isEnabled = false }
                     publishStatus(.failure(.output(diagnostic: diagnostic)))
                     clearConfigurationTask(operation: operation)
+                    startLifecycle(
+                        commitDraft: false,
+                        statusGeneration: currentStatusGeneration,
+                        sessionAlreadyStopped: true
+                    )
                     statusDidChange?()
                     return
                 }
@@ -1565,7 +1579,7 @@ public final class PaddrMenuModel {
                 statusGeneration: lifecycleStatusGeneration ?? currentStatusGeneration
             )
         }
-        guard receiverDescription != nil else {
+        guard receiverDescription != nil, inputMonitoringGranted else {
             if isEnabled {
                 publishAsLifecycleStart { publishStatus(.waitingForController) }
             }
@@ -1728,7 +1742,8 @@ public final class PaddrMenuModel {
                 }
                 model.receiverStateGeneration &+= 1
                 model.receiverDescription = receiverDescription
-                if receiverDescription != nil {
+                model.inputMonitoringGranted = dependencies.inputMonitoringAccess(false) == .granted
+                if receiverDescription != nil, model.inputMonitoringGranted {
                     let reconnectStatusGeneration = model.reconnectStatusGeneration ?? statusGeneration
                     model.clearReconnect(token: token)
                     model.startLifecycle(
