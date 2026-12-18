@@ -5260,6 +5260,158 @@ final class MenuModelTests: XCTestCase {
         XCTAssertFalse(model.hasUnsavedChanges)
     }
 
+    func testDraftEditDuringInFlightLifecycleStartPreservesOperationalStatusAuthority() async throws {
+        var initialDoc = ConfigurationProfileDocument.default
+        let editable = try initialDoc.createProfile(named: "Editable")
+        try initialDoc.activateProfile(id: editable.id)
+        let loadedDoc = initialDoc
+
+        let probeGate = BoundedTestGate()
+        let probeCalls = Mutex(0)
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: MenuDependencies(
+            session: session,
+            loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+            saveProfiles: { _ in },
+            probeReceiver: {
+                let call = probeCalls.withLock { count in
+                    count += 1
+                    return count
+                }
+                if call == 2 {
+                    probeGate.wait()
+                }
+                return "Valve 0x28DE:0x1304"
+            },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+        defer { probeGate.signal() }
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+
+        // Save & Apply while enabled stops the old session and runs startLifecycle -> probe #2.
+        model.configuration.left.sensitivity = 6
+        model.saveAndApply()
+        await waitUntil { probeCalls.withLock { $0 >= 2 } }
+
+        // Edit the draft while start() is suspended with lifecycleStatusGeneration active.
+        model.configuration.left.sensitivity = 7
+        probeGate.signal()
+
+        await waitUntil { await session.startedConfigurations.last?.left.sensitivity == 6 }
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.isRunning && model.status == .active }
+        XCTAssertEqual(model.status, .active)
+        XCTAssertTrue(model.isRunning)
+    }
+
+    func testMidIOReloadAndSwitchToggleRacesPreserveErrorsAndKeepOutputDisabledOnReloadFailure() async throws {
+        // Path A: reload started while disabled, user enables mid-load, then load fails.
+        do {
+            var initialDoc = ConfigurationProfileDocument.default
+            let editable = try initialDoc.createProfile(named: "Editable")
+            try initialDoc.activateProfile(id: editable.id)
+            let loadedDoc = initialDoc
+
+            let loadGate = BoundedTestGate()
+            let loadCalls = Mutex(0)
+            let recorder = OperationRecorder()
+            let session = RecordingSession(recorder: recorder)
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: {
+                    let call = loadCalls.withLock { count in
+                        count += 1
+                        return count
+                    }
+                    if call == 1 { return ConfigurationProfileLoadResult(document: loadedDoc) }
+                    loadGate.wait()
+                    throw PaddrError.configuration("Broken reload JSON")
+                },
+                saveProfiles: { _ in
+                    throw PaddrError.configurationConflict("Changed on disk")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { loadGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await waitUntil(model: model) { model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+
+            XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+            await waitUntil { loadCalls.withLock { $0 >= 2 } }
+
+            // User enables output mid-reload while loadProfiles is blocked.
+            model.isEnabled = true
+            loadGate.signal()
+
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertFalse(model.isEnabled, "Failed reload must not let mid-load enable arm output")
+            guard case let .failure(.configurationLoad(diagnostic)) = model.status else {
+                return XCTFail("Expected configurationLoad failure, got \(model.status)")
+            }
+            XCTAssertTrue(diagnostic.contains("Broken reload JSON"))
+            XCTAssertTrue(model.hasStorageConflict)
+        }
+
+        // Path B: profile switch started while enabled, user disables mid-save, then save conflicts.
+        do {
+            let (document, _, second) = try twoProfileDocument()
+            let loadedDoc = document
+            let saveGate = BoundedTestGate()
+            let saveStarted = Mutex(false)
+            let recorder = OperationRecorder()
+            let session = RecordingSession(recorder: recorder)
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    saveStarted.withLock { $0 = true }
+                    saveGate.wait()
+                    throw PaddrError.configurationConflict("Concurrent profile switch conflict")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { saveGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.isEnabled = true
+            await session.sendNeutralReport()
+            await waitUntil(model: model) { model.status == .active }
+
+            XCTAssertEqual(model.requestProfileSelection(id: second.id, source: .configurationWindow), .accepted)
+            await waitUntil { saveStarted.withLock { $0 } }
+
+            // User disables output while saveProfiles is in flight.
+            model.isEnabled = false
+            saveGate.signal()
+
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertFalse(model.isEnabled)
+            XCTAssertTrue(model.hasStorageConflict, "Conflict must not be swallowed when disabled mid-save")
+            guard case .failure(.configurationConflict) = model.status else {
+                return XCTFail("Expected configurationConflict failure, got \(model.status)")
+            }
+        }
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,

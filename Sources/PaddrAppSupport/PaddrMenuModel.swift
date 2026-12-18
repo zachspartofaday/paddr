@@ -864,7 +864,7 @@ public final class PaddrMenuModel {
                 storageWriteBlocked = true
                 clearConfigurationTask(operation: operation)
                 let failure = MenuFailure.configurationLoad(diagnostic: String(describing: error))
-                if shouldRestart {
+                if shouldRestart || isEnabled {
                     if isEnabled { isEnabled = false }
                     withStatusPublicationGeneration(
                         currentStatusGeneration,
@@ -875,7 +875,7 @@ public final class PaddrMenuModel {
                     startLifecycle(
                         commitDraft: false,
                         statusGeneration: currentStatusGeneration,
-                        sessionAlreadyStopped: true
+                        sessionAlreadyStopped: shouldRestart
                     )
                 } else {
                     withStatusPublicationGeneration(operationStatusGeneration) {
@@ -1259,9 +1259,12 @@ public final class PaddrMenuModel {
                         ? .configurationSave(diagnostic: diagnostic)
                         : .profileSave(diagnostic: diagnostic)
                 }
-                if replacingActiveConfiguration, isEnabled {
-                    isEnabled = false
-                    withStatusPublicationGeneration(currentStatusGeneration) {
+                if replacingActiveConfiguration, isEnabled || shouldRestart {
+                    if isEnabled { isEnabled = false }
+                    withStatusPublicationGeneration(
+                        currentStatusGeneration,
+                        allowsAuthoritativePublication: true
+                    ) {
                         publishStatus(.failure(failure))
                     }
                 } else {
@@ -1783,13 +1786,15 @@ public final class PaddrMenuModel {
             let priorReconnectStatusGeneration = reconnectTask == nil
                 ? nil
                 : reconnectStatusGeneration
+            let priorLifecycleStatusGeneration = lifecycleStatusGeneration
             let priorStatusGeneration = currentStatusGeneration
             publishStatus(operationalStatus)
             guard currentStatusGeneration != priorStatusGeneration else { return }
             synchronizeOperationalStatusOwners(
                 sessionID: identifier,
                 sessionStatusGeneration: priorSessionStatusGeneration,
-                reconnectStatusGeneration: priorReconnectStatusGeneration
+                reconnectStatusGeneration: priorReconnectStatusGeneration,
+                lifecycleStatusGeneration: priorLifecycleStatusGeneration
             )
         default:
             break
@@ -1978,18 +1983,23 @@ public final class PaddrMenuModel {
             && reconnectStatusGeneration == currentStatusGeneration
             ? reconnectStatusGeneration
             : nil
+        let priorLifecycleStatusGeneration = lifecycleStatusGeneration == currentStatusGeneration
+            ? lifecycleStatusGeneration
+            : nil
         operation()
         synchronizeOperationalStatusOwners(
             sessionID: identifier,
             sessionStatusGeneration: priorSessionStatusGeneration,
-            reconnectStatusGeneration: priorReconnectStatusGeneration
+            reconnectStatusGeneration: priorReconnectStatusGeneration,
+            lifecycleStatusGeneration: priorLifecycleStatusGeneration
         )
     }
 
     private func synchronizeOperationalStatusOwners(
         sessionID identifier: UUID?,
         sessionStatusGeneration priorSessionStatusGeneration: UInt64?,
-        reconnectStatusGeneration priorReconnectStatusGeneration: UInt64?
+        reconnectStatusGeneration priorReconnectStatusGeneration: UInt64?,
+        lifecycleStatusGeneration priorLifecycleStatusGeneration: UInt64?
     ) {
         if let identifier,
            let priorSessionStatusGeneration,
@@ -2001,6 +2011,10 @@ public final class PaddrMenuModel {
            let priorReconnectStatusGeneration,
            reconnectStatusGeneration == priorReconnectStatusGeneration {
             reconnectStatusGeneration = currentStatusGeneration
+        }
+        if let priorLifecycleStatusGeneration,
+           lifecycleStatusGeneration == priorLifecycleStatusGeneration {
+            lifecycleStatusGeneration = currentStatusGeneration
         }
     }
 
