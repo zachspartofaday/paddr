@@ -145,6 +145,7 @@ struct ApplyBarView: View {
                     VStack(alignment: .leading, spacing: PaddrStyle.Spacing.s2) {
                         hardwareSummary
                         if showsStatusMessage { statusMessage }
+                        if model.hasStorageConflict { conflictRecoveryActions }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -309,29 +310,24 @@ struct ApplyBarView: View {
 
     @ViewBuilder private var statusMessage: some View {
         if usesExplicitStatusMessage, let messageState = model.status.messageState {
-            VStack(alignment: .leading, spacing: PaddrStyle.Spacing.s2) {
-                Label {
-                    Text(model.status.message)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(
-                        systemName: messageState == .failure
-                            ? "exclamationmark.triangle.fill"
-                            : "info.circle.fill"
-                    )
-                    .accessibilityHidden(true)
-                }
-                .paddrTypography(.caption)
-                .foregroundStyle(
-                    messageState == .failure ? PaddrStyle.errorText : PaddrStyle.warningText
+            Label {
+                Text(model.status.message)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(
+                    systemName: messageState == .failure
+                        ? "exclamationmark.triangle.fill"
+                        : "info.circle.fill"
                 )
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(model.status.message)
-                .help(Text(model.status.message))
-                if model.hasStorageConflict {
-                    conflictRecoveryActions
-                }
+                .accessibilityHidden(true)
             }
+            .paddrTypography(.caption)
+            .foregroundStyle(
+                messageState == .failure ? PaddrStyle.errorText : PaddrStyle.warningText
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(model.status.message)
+            .help(Text(model.status.message))
         } else {
             if showsRefresh {
                 // The instruction names this control, so it sits beside it, and

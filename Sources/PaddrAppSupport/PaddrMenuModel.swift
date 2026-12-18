@@ -100,6 +100,7 @@ public final class PaddrMenuModel {
     )
     @ObservationIgnored private var profileDocument = ConfigurationProfileDocument.default
     @ObservationIgnored private var storageWriteBlocked = false
+    private var conflictRecoveryPending = false
     @ObservationIgnored private var sessionID: UUID?
     @ObservationIgnored private var sessionConfiguration: PaddrConfiguration?
     private var sessionTeardownCount = 0 {
@@ -274,6 +275,7 @@ public final class PaddrMenuModel {
     }
 
     public var hasStorageConflict: Bool {
+        if conflictRecoveryPending { return true }
         if case .failure(.configurationConflict) = status { return true }
         return false
     }
@@ -834,6 +836,7 @@ public final class PaddrMenuModel {
                 savedConfiguration = activeConfiguration
                 publishConfiguration(activeConfiguration)
                 storageWriteBlocked = false
+                conflictRecoveryPending = false
                 needsInitialSave = loaded.diagnostic != nil
                 clearConfigurationTask(operation: operation)
                 if let diagnostic = loaded.diagnostic {
@@ -2023,6 +2026,11 @@ public final class PaddrMenuModel {
             statusGeneration &+= 1
         }
         status = newStatus
+        if case .failure(.configurationConflict) = newStatus {
+            conflictRecoveryPending = true
+        } else if newStatus == .configurationSaved {
+            conflictRecoveryPending = false
+        }
     }
 
     @discardableResult

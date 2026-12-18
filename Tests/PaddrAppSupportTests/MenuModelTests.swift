@@ -5193,8 +5193,14 @@ final class MenuModelTests: XCTestCase {
         let editable = try initialDoc.createProfile(named: "Editable")
         try initialDoc.activateProfile(id: editable.id)
 
+        var repairedDoc = initialDoc
+        var repairedConfig = editable.configuration
+        repairedConfig.left.sensitivity = 11
+        try repairedDoc.replaceConfiguration(for: editable.id, with: repairedConfig)
+
         let loadAttempts = Mutex(0)
         let loadedDoc = initialDoc
+        let finalDoc = repairedDoc
         let recorder = OperationRecorder()
         let session = RecordingSession(recorder: recorder)
         let model = PaddrMenuModel(dependencies: MenuDependencies(
@@ -5207,7 +5213,10 @@ final class MenuModelTests: XCTestCase {
                 if attempt == 1 {
                     return ConfigurationProfileLoadResult(document: loadedDoc)
                 }
-                throw PaddrError.configuration("Corrupted external profiles JSON")
+                if attempt == 2 {
+                    throw PaddrError.configuration("Corrupted external profiles JSON")
+                }
+                return ConfigurationProfileLoadResult(document: finalDoc)
             },
             saveProfiles: { _ in
                 throw PaddrError.configurationConflict("The profiles file changed on disk.")
@@ -5237,6 +5246,18 @@ final class MenuModelTests: XCTestCase {
         }
         XCTAssertTrue(diagnostic.contains("Corrupted external profiles JSON"))
         XCTAssertNotEqual(model.status, .releasingOutputs)
+        XCTAssertTrue(
+            model.hasStorageConflict,
+            "Recovery actions must remain available after a failed conflict reload"
+        )
+        XCTAssertTrue(model.canRecoverFromConflict)
+
+        // Once the external file is repaired, retrying reload succeeds and clears conflict recovery.
+        XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+        await waitUntil(model: model) { !model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+        XCTAssertEqual(model.savedConfiguration.left.sensitivity, 11)
+        XCTAssertEqual(model.configuration.left.sensitivity, 11)
+        XCTAssertFalse(model.hasUnsavedChanges)
     }
 
     private func twoProfileDocument() throws -> (
