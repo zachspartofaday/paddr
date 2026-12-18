@@ -4,6 +4,7 @@ import PaddrCore
 
 public struct MenuDependencies: Sendable {
     public var session: any TrackpadSessionControlling
+    public var sharedProfileStoreURL: URL
     private let background: BackgroundMenuDependencies
     public var accessibilityTrusted: @Sendable (_ prompt: Bool) -> Bool
     public var inputMonitoringAccess: @Sendable (_ requestIfUndetermined: Bool) -> InputMonitoringAccess
@@ -16,6 +17,7 @@ public struct MenuDependencies: Sendable {
         loadProfiles: @escaping @Sendable () throws -> ConfigurationProfileLoadResult,
         saveProfiles: @escaping @Sendable (ConfigurationProfileDocument) throws -> Void,
         exportProfiles: (@Sendable (ConfigurationProfileDocument, URL) throws -> Void)? = nil,
+        sharedProfileStoreURL: URL = ConfigurationStore.defaultURL,
         probeReceiver: @escaping @Sendable () -> String?,
         accessibilityTrusted: @escaping @Sendable (_ prompt: Bool) -> Bool,
         inputMonitoringAccess: (@Sendable (_ requestIfUndetermined: Bool) -> InputMonitoringAccess)? = nil,
@@ -24,10 +26,15 @@ public struct MenuDependencies: Sendable {
         reconnectDelay: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         self.session = session
+        self.sharedProfileStoreURL = sharedProfileStoreURL
+        let storeURL = sharedProfileStoreURL
         background = BackgroundMenuDependencies(
             loadProfiles: loadProfiles,
             saveProfiles: saveProfiles,
-            exportProfiles: exportProfiles ?? { try ConfigurationProfileStore.save($0, to: $1) },
+            exportProfiles: exportProfiles ?? { document, destination in
+                try ProfileConflictRecovery.validateExportDestination(destination, sharedStoreURL: storeURL)
+                try ConfigurationProfileStore.save(document, to: destination)
+            },
             probeReceiver: probeReceiver
         )
         self.accessibilityTrusted = accessibilityTrusted

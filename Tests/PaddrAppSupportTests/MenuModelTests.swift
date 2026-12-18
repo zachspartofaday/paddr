@@ -5115,6 +5115,7 @@ final class MenuModelTests: XCTestCase {
             session: session,
             loadProfiles: { try client.load() },
             saveProfiles: { try client.save($0) },
+            sharedProfileStoreURL: storeURL,
             probeReceiver: { "Valve 0x28DE:0x1304" },
             accessibilityTrusted: { _ in true },
             inputMonitoringAccess: { _ in .granted },
@@ -5146,6 +5147,21 @@ final class MenuModelTests: XCTestCase {
         let diskBeforeRecovery = try ConfigurationProfileStore.load(from: storeURL).document
         XCTAssertEqual(diskBeforeRecovery.activeProfile?.configuration.left.sensitivity, 9)
 
+        // Exporting directly to the shared store, a relative path alias, a symlink, or a hard link
+        // is rejected without overwriting the external writer's changes.
+        let relativeStoreURL = directory.appendingPathComponent("subdir/../profiles.json")
+        let symlinkURL = directory.appendingPathComponent("profiles-link.json")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: storeURL)
+        let hardLinkURL = directory.appendingPathComponent("profiles-hardlink.json")
+        try FileManager.default.linkItem(at: storeURL, to: hardLinkURL)
+
+        for forbiddenURL in [storeURL, relativeStoreURL, symlinkURL, hardLinkURL] {
+            let rejected = await model.exportDraft(to: forbiddenURL)
+            XCTAssertNotNil(rejected, "Exporting over \(forbiddenURL.lastPathComponent) must be rejected")
+        }
+        let diskAfterRejectedExports = try ConfigurationProfileStore.load(from: storeURL).document
+        XCTAssertEqual(diskAfterRejectedExports.activeProfile?.configuration.left.sensitivity, 9)
+
         // Export draft saves a separate copy with sensitivity 4 without touching the shared file.
         let exportError = await model.exportDraft(to: exportURL)
         XCTAssertNil(exportError)
@@ -5170,6 +5186,57 @@ final class MenuModelTests: XCTestCase {
             await session.startedConfigurations.last?.left.sensitivity == 9
         }
         XCTAssertFalse(model.hasUnsavedChanges)
+    }
+
+    func testConflictReloadFailureWhileEnabledDisablesOutputAndPublishesLoadFailure() async throws {
+        var initialDoc = ConfigurationProfileDocument.default
+        let editable = try initialDoc.createProfile(named: "Editable")
+        try initialDoc.activateProfile(id: editable.id)
+
+        let loadAttempts = Mutex(0)
+        let loadedDoc = initialDoc
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: MenuDependencies(
+            session: session,
+            loadProfiles: {
+                let attempt = loadAttempts.withLock { count in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 {
+                    return ConfigurationProfileLoadResult(document: loadedDoc)
+                }
+                throw PaddrError.configuration("Corrupted external profiles JSON")
+            },
+            saveProfiles: { _ in
+                throw PaddrError.configurationConflict("The profiles file changed on disk.")
+            },
+            probeReceiver: { "Valve 0x28DE:0x1304" },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+
+        model.configuration.left.sensitivity = 4
+        model.saveAndApply()
+        await waitUntil(model: model) { model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+
+        XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+        await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+
+        XCTAssertFalse(model.isEnabled, "Failed reload after stopping output must not leave output enabled")
+        guard case let .failure(.configurationLoad(diagnostic)) = model.status else {
+            return XCTFail("Expected configurationLoad failure, got \(model.status)")
+        }
+        XCTAssertTrue(diagnostic.contains("Corrupted external profiles JSON"))
+        XCTAssertNotEqual(model.status, .releasingOutputs)
     }
 
     private func twoProfileDocument() throws -> (

@@ -748,6 +748,10 @@ public final class PaddrMenuModel {
     @discardableResult
     public func exportDraft(to url: URL) async -> String? {
         do {
+            try ProfileConflictRecovery.validateExportDestination(
+                url,
+                sharedStoreURL: dependencies.sharedProfileStoreURL
+            )
             let document = try draftDocumentForExport()
             try await dependencies.exportProfiles(document, to: url)
             return nil
@@ -773,9 +777,9 @@ public final class PaddrMenuModel {
         replacesActiveConfiguration = true
         let shouldRestart = isEnabled
         advanceStatusGeneration()
-        let operationStatusGeneration = currentStatusGeneration
+        var operationStatusGeneration = currentStatusGeneration
         if shouldRestart {
-            withStatusPublicationGeneration(operationStatusGeneration) {
+            operationStatusGeneration = withStatusPublicationGeneration(operationStatusGeneration) {
                 publishStatus(.releasingOutputs)
             }
             lifecycleEpoch &+= 1
@@ -850,14 +854,30 @@ public final class PaddrMenuModel {
                 }
             } catch {
                 recordConfigurationDidNotCommit(operation: operation)
-                guard terminationState == .idle else {
+                guard configurationEpoch == operation, terminationState == .idle else {
                     clearConfigurationTask(operation: operation)
                     return
                 }
                 storageWriteBlocked = true
                 clearConfigurationTask(operation: operation)
-                withStatusPublicationGeneration(operationStatusGeneration) {
-                    publishStatus(.failure(.configurationLoad(diagnostic: String(describing: error))))
+                let failure = MenuFailure.configurationLoad(diagnostic: String(describing: error))
+                if shouldRestart {
+                    if isEnabled { isEnabled = false }
+                    withStatusPublicationGeneration(
+                        currentStatusGeneration,
+                        allowsAuthoritativePublication: true
+                    ) {
+                        publishStatus(.failure(failure))
+                    }
+                    startLifecycle(
+                        commitDraft: false,
+                        statusGeneration: currentStatusGeneration,
+                        sessionAlreadyStopped: true
+                    )
+                } else {
+                    withStatusPublicationGeneration(operationStatusGeneration) {
+                        publishStatus(.failure(failure))
+                    }
                 }
             }
             statusDidChange?()
