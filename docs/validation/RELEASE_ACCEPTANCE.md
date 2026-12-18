@@ -16,7 +16,7 @@ live.
   reports faster than once per second so the held key/button stays continuously
   pressed without unintended release, and confirm that powering off or
   unplugging the puck releases held outputs within ~1 second and switches
-  status to waiting for neutral.
+  status to waiting for controller.
 - **Immediate output revocation:** Hold a mapped key/mouse button and drag
   continuously, then toggle **Enable output** off from both the configuration
   window and the menu bar. Confirm no extra press/drag slips through after
