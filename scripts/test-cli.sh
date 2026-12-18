@@ -761,5 +761,17 @@ if [ "$both_inputs_status" -ne 2 ] || ! grep -Fq -- '--config and --profile-stor
     echo "Combining --config and --profile-store was not rejected." >&2
     exit 1
 fi
+dry_run_write="$test_dir/dry-run-must-not-exist.json"
+set +e
+"$cli_path" --config "$input_path" --dry-run --write-config "$dry_run_write" \
+    >"$stdout_path" 2>"$stderr_path"
+dry_run_write_status=$?
+set -e
+if [ "$dry_run_write_status" -ne 2 ] \
+    || ! grep -Fq -- '--dry-run and --write-config cannot be combined.' "$stderr_path" \
+    || [ -e "$dry_run_write" ]; then
+    echo "Combining --dry-run and --write-config was not rejected before writing." >&2
+    exit 1
+fi
 
 printf '%s\n' "Verified strict loading, canonical profiles, UUID-name rejection, list/select, duplicate path rejection, and pad/gyro/grip CLI configuration."

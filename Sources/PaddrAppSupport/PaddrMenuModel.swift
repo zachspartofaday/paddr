@@ -561,6 +561,7 @@ public final class PaddrMenuModel {
 
                 publishProfileDocument(document)
                 savedConfiguration = validated
+                conflictRecoveryPending = false
                 needsInitialSave = false
                 guard draftRevision == revision else { continue }
 
@@ -710,7 +711,11 @@ public final class PaddrMenuModel {
             let failure = ProfileConflictRecovery.menuFailure(for: error) {
                 .configurationSave(diagnostic: $0)
             }
-            withStatusPublicationGeneration(initiatingStatusGeneration) {
+            let isStorageConflict = recordStorageConflictIfNeeded(failure)
+            withStatusPublicationGeneration(
+                initiatingStatusGeneration,
+                allowsAuthoritativePublication: isStorageConflict && canPublishSupersededConflictNotice
+            ) {
                 publishStatus(.failure(failure))
             }
             if isEnabled,
@@ -809,7 +814,7 @@ public final class PaddrMenuModel {
             if shouldRestart {
                 sessionTeardownCount += 1
                 let stopOutcome = await dependencies.session.stop()
-                sessionTeardownCount -= 1
+                sessionTeardownCount = max(0, sessionTeardownCount - 1)
                 guard configurationEpoch == operation, terminationState == .idle else {
                     recordConfigurationDidNotCommit(operation: operation)
                     clearConfigurationTask(operation: operation)
@@ -1268,8 +1273,12 @@ public final class PaddrMenuModel {
                         publishStatus(.failure(failure))
                     }
                 } else {
+                    let isStorageConflict = recordStorageConflictIfNeeded(failure)
                     preservingCurrentOperationalStatusAuthority {
-                        withStatusPublicationGeneration(operationStatusGeneration) {
+                        withStatusPublicationGeneration(
+                            operationStatusGeneration,
+                            allowsAuthoritativePublication: isStorageConflict && canPublishSupersededConflictNotice
+                        ) {
                             publishStatus(.failure(failure))
                         }
                     }
@@ -1641,14 +1650,17 @@ public final class PaddrMenuModel {
                 try await dependencies.saveProfiles(document)
                 publishProfileDocument(document)
                 savedConfiguration = validated
+                conflictRecoveryPending = false
                 needsInitialSave = false
                 guard isCurrent(operation), isEnabled else { return false }
                 guard draftRevision == revision else { continue }
                 publishConfiguration(validated)
                 return true
             } catch {
+                let failure = ProfileConflictRecovery.menuFailure(for: error) { .configurationSave(diagnostic: $0) }
+                _ = recordStorageConflictIfNeeded(failure)
                 failEnable(
-                    ProfileConflictRecovery.menuFailure(for: error) { .configurationSave(diagnostic: $0) },
+                    failure,
                     operation: operation,
                     statusGeneration: statusGeneration
                 )
@@ -2167,6 +2179,7 @@ public final class PaddrMenuModel {
     private func reconcileConfigurationCommit(operation: UInt64) {
         guard case let .committed(commit) = configurationTaskOutcomes[operation] else { return }
         publishProfileDocument(commit.document)
+        conflictRecoveryPending = false
         if let committedConfiguration = commit.savedConfiguration {
             savedConfiguration = committedConfiguration
             if commit.replacesDraft || commit.publishDraftRevision == draftRevision {
@@ -2192,6 +2205,17 @@ public final class PaddrMenuModel {
         outputGate.snapshot
     }
     #endif
+
+    private var canPublishSupersededConflictNotice: Bool {
+        status.messageState == nil && status != .releasingOutputs && status != .stopped
+    }
+
+    @discardableResult
+    private func recordStorageConflictIfNeeded(_ failure: MenuFailure) -> Bool {
+        guard case .configurationConflict = failure else { return false }
+        conflictRecoveryPending = true
+        return true
+    }
 
     private func isCurrent(_ operation: UInt64) -> Bool {
         !Task.isCancelled && terminationState == .idle && lifecycleEpoch == operation

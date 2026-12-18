@@ -5412,6 +5412,130 @@ final class MenuModelTests: XCTestCase {
         }
     }
 
+    func testDraftEditDuringInFlightSavePreservesStorageConflictAndNotice() async throws {
+        // Path A: editing the draft while saveAndApply is in flight must preserve both
+        // hasStorageConflict and the conflict notice when no newer error superseded status.
+        do {
+            let (document, _, _) = try twoProfileDocument()
+            let loadedDoc = document
+            let saveGate = BoundedTestGate()
+            let saveStarted = Mutex(false)
+            let session = RecordingSession(recorder: OperationRecorder())
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    saveStarted.withLock { $0 = true }
+                    saveGate.wait()
+                    throw PaddrError.configurationConflict("External conflict during save")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { saveGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await waitUntil { saveStarted.withLock { $0 } }
+
+            // User keeps editing the draft while the save is in flight.
+            model.configuration.left.sensitivity = 5
+            saveGate.signal()
+
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertTrue(model.hasStorageConflict, "Conflict must persist after mid-save draft edit")
+            guard case .failure(.configurationConflict) = model.status else {
+                return XCTFail("Expected configurationConflict notice, got \(model.status)")
+            }
+            XCTAssertEqual(model.configuration.left.sensitivity, 5)
+        }
+
+        // Path B: editing the draft while a document-only profile rename save is in flight
+        // must also retain hasStorageConflict and surface the conflict notice.
+        do {
+            let (document, _, second) = try twoProfileDocument()
+            let loadedDoc = document
+            let saveGate = BoundedTestGate()
+            let saveStarted = Mutex(false)
+            let session = RecordingSession(recorder: OperationRecorder())
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    saveStarted.withLock { $0 = true }
+                    saveGate.wait()
+                    throw PaddrError.configurationConflict("External conflict during rename")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { saveGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            XCTAssertTrue(model.renameProfile(id: second.id, to: "Renamed"))
+            await waitUntil { saveStarted.withLock { $0 } }
+
+            model.configuration.left.sensitivity = 6
+            saveGate.signal()
+
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertTrue(model.hasStorageConflict, "Document-only save conflict must persist after draft edit")
+            guard case .failure(.configurationConflict) = model.status else {
+                return XCTFail("Expected configurationConflict notice, got \(model.status)")
+            }
+        }
+
+        // Path C: if a newer validation failure already occupies status, keep the newer
+        // validation message visible while still exposing hasStorageConflict recovery.
+        do {
+            let (document, _, _) = try twoProfileDocument()
+            let loadedDoc = document
+            let saveGate = BoundedTestGate()
+            let saveStarted = Mutex(false)
+            let session = RecordingSession(recorder: OperationRecorder())
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    saveStarted.withLock { $0 = true }
+                    saveGate.wait()
+                    throw PaddrError.configurationConflict("Conflict under newer invalid draft")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { saveGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await waitUntil { saveStarted.withLock { $0 } }
+
+            model.configuration.left.sensitivity = 21
+            model.saveAndApply()
+            guard case .failure(.configurationInvalid) = model.status else {
+                return XCTFail("Expected newer validation failure")
+            }
+
+            saveGate.signal()
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertTrue(model.hasStorageConflict)
+            guard case .failure(.configurationInvalid) = model.status else {
+                return XCTFail("Expected newer validation failure to remain visible, got \(model.status)")
+            }
+        }
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,

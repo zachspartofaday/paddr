@@ -320,6 +320,11 @@ package enum CLICommandLineParser {
                 "--config and --profile-store cannot be combined."
             )
         }
+        if request.dryRun, request.writeConfigurationURL != nil {
+            throw PaddrError.configuration(
+                "--dry-run and --write-config cannot be combined."
+            )
+        }
 
         return request
     }
