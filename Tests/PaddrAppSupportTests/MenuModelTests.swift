@@ -4916,6 +4916,103 @@ final class MenuModelTests: XCTestCase {
         XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Off")
     }
 
+    func testDisabledReconnectDoesNotFlashReleasingAndSameTurnDisableAfterProfileSwitchStaysReleasing() async throws {
+        // L1: stopping a passive session that never had output enabled must not flash Releasing.
+        do {
+            let state = readyState(receiver: nil)
+            let reconnectGate = ManualSleeper()
+            let session = GatedSession(blockedStops: [1])
+            let model = PaddrMenuModel(dependencies: dependencies(
+                state: state,
+                session: session,
+                reconnectSleeper: reconnectGate
+            ))
+
+            await waitUntil(model: model) { model.isInitialized }
+            await reconnectGate.waitUntilStarted()
+            var observedOutputs: [PaddrOutputReadiness] = []
+            var observedSymbols: [String] = []
+            model.statusDidChange = {
+                observedOutputs.append(model.readiness.output)
+                observedSymbols.append(model.menuBarPresentation.symbolName)
+            }
+
+            state.receiver = "Valve 0x28DE:0x1304"
+            reconnectGate.wake()
+            await session.waitForStop(1)
+
+            XCTAssertEqual(model.readiness.output, .idle)
+            XCTAssertFalse(observedOutputs.contains(.releasing))
+            XCTAssertFalse(observedSymbols.contains("arrow.down.circle.fill"))
+
+            await session.releaseStop(1)
+            await waitUntil(model: model) { await session.startCount == 1 }
+            XCTAssertFalse(observedOutputs.contains(.releasing))
+        }
+
+        // L2: disabling output in the same main-actor turn as starting a profile switch
+        // must immediately report Releasing even before the scheduled stop task starts.
+        do {
+            let state = readyState(receiver: "Valve 0x28DE:0x1304")
+            let (document, _, second) = try twoProfileDocument()
+            state.loadedProfileDocument = document
+            let session = GatedSession(blockedStops: [1])
+            let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.isEnabled = true
+            await session.armOutput()
+            await waitUntil(model: model) { model.status == .active }
+
+            XCTAssertEqual(model.requestProfileSelection(id: second.id, source: .configurationWindow), .accepted)
+            model.isEnabled = false
+
+            XCTAssertEqual(model.status, .releasingOutputs)
+            XCTAssertEqual(model.readiness.output, .releasing)
+            XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Releasing")
+
+            await session.waitForStop(1)
+            XCTAssertEqual(model.readiness.output, .releasing)
+            await session.releaseStop(1)
+            await waitUntil(model: model) { model.readiness.output == .idle }
+            XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Off")
+        }
+
+        // M1(b): a failed stop keeps readiness Releasing until a subsequent clean stop clears it.
+        do {
+            let state = readyState(receiver: "Valve 0x28DE:0x1304")
+            let session = GatedSession(blockedStops: [1])
+            let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.isEnabled = true
+            await session.armOutput()
+            await waitUntil(model: model) { model.status == .active }
+
+            await session.setStopOutcome(.failed("Could not release held key"))
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await session.waitForStop(1)
+            await session.releaseStop(1)
+            await waitUntil(model: model) { !model.isEnabled }
+
+            XCTAssertEqual(model.readiness.output, .releasing)
+            guard case .failure(.output) = model.status else {
+                return XCTFail("Expected output release failure, got \(model.status)")
+            }
+
+            // Once a subsequent stop drains cleanly, readiness returns to idle.
+            await session.setStopOutcome(.clean)
+            model.configuration.left.sensitivity = 5
+            model.saveAndApply()
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            model.isEnabled = true
+            await waitUntil(model: model) { model.isEnabled && model.readiness.output != .releasing }
+            model.isEnabled = false
+            await waitUntil(model: model) { model.readiness.output == .idle }
+        }
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,
