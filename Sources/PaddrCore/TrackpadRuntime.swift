@@ -194,6 +194,7 @@ public enum TrackpadSessionEvent: Equatable, Sendable {
     case batteryUpdated(ControllerBatteryStatus)
     case sensorsUpdated(ControllerSensorStatus)
     case outputArmed
+    case outputDisarmed
     case outputReleased(revision: UInt64)
     case progress(TrackpadRunSummary)
     case controllerLost(TrackpadRunSummary)
@@ -465,13 +466,17 @@ public enum TrackpadRuntime {
         }
 
         func expireStaleOutputStateIfDeadlineReached(at uptime: UInt64) throws {
-            guard controllerEpoch != nil,
+            guard let epoch = controllerEpoch,
                   let lastState = lastStateReportUptime,
                   uptime >= lastState,
                   uptime - lastState >= controllerLossDeadlineNanoseconds
             else { return }
+            let wasArmed = epoch.isArmed
             lastStateReportUptime = nil
             try releaseEpochOutputs()
+            if wasArmed {
+                onEvent?(.outputDisarmed)
+            }
             if controllerLive {
                 publishSensors(at: dependencies.uptimeNanoseconds(), force: true)
             }
@@ -493,8 +498,12 @@ public enum TrackpadRuntime {
                     if controllerLive { publishSensors(at: now, force: true) }
                     return
                 }
+                let wasArmed = controllerEpoch?.isArmed == true
                 if controllerEpoch != nil || !output.pendingOutputs.isEmpty {
                     try releaseEpochOutputs()
+                }
+                if wasArmed {
+                    onEvent?(.outputDisarmed)
                 }
                 outputAdmissionNotBeforeUptime = current.enabledAtUptime ?? now
                 if controllerLive { publishSensors(at: now, force: true) }
@@ -981,10 +990,13 @@ private final class SessionEventBuffer: Sendable {
             case .outputArmed:
                 snapshot = [.controllerConnected, .outputArmed] + latestBatterySnapshot(in: snapshot)
                     + latestSensorsSnapshot(in: snapshot)
+            case .outputDisarmed:
+                snapshot = [.controllerConnected, .outputDisarmed] + latestBatterySnapshot(in: snapshot)
+                    + latestSensorsSnapshot(in: snapshot)
             case let .outputReleased(revision):
                 snapshot = snapshot.filter { event in
                     switch event {
-                    case .outputArmed, .outputReleased: false
+                    case .outputArmed, .outputDisarmed, .outputReleased: false
                     default: true
                     }
                 } + [.outputReleased(revision: revision)]
@@ -1045,7 +1057,7 @@ private extension TrackpadSessionEvent {
     var isControllerState: Bool {
         switch self {
         case .connecting, .waitingForController, .controllerConnected, .batteryUpdated, .sensorsUpdated,
-             .outputArmed, .outputReleased, .controllerLost:
+             .outputArmed, .outputDisarmed, .outputReleased, .controllerLost:
             true
         case .progress, .stopped, .receiverRemoved, .receiverUnavailable, .failed:
             false

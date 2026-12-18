@@ -1539,7 +1539,7 @@ public final class PaddrMenuModel {
         case .stopped, .receiverRemoved, .receiverUnavailable, .failed:
             isSessionEnding = true
         case .connecting, .waitingForController, .controllerConnected, .batteryUpdated, .sensorsUpdated,
-             .outputArmed, .outputReleased, .progress, .controllerLost:
+             .outputArmed, .outputDisarmed, .outputReleased, .progress, .controllerLost:
             isSessionEnding = false
         }
         var shouldScheduleReconnect = false
@@ -1571,6 +1571,10 @@ public final class PaddrMenuModel {
                 isRunning = true
                 resolvePendingRelease()
                 publishStatus(.active)
+            case .outputDisarmed:
+                guard controllerConnected else { break }
+                isRunning = false
+                if isEnabled { publishStatus(.waitingForNeutral) }
             case let .outputReleased(revision):
                 if let pending = pendingReleaseRevision, revision < pending { break }
                 isRunning = false

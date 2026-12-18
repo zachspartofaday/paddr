@@ -2519,6 +2519,7 @@ final class RuntimeTests: XCTestCase {
             return false
         }.count, 0)
         XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 2)
+        XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputDisarmed }.count, 1)
     }
 
     func testWirelessLinkOnlyStreamReleasesHeldOutputBeforeStreamStop() throws {

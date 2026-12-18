@@ -4685,6 +4685,33 @@ final class MenuModelTests: XCTestCase {
         XCTAssertNil(droppedModel)
     }
 
+    func testOutputDisarmedClearsRunningStateAndShowsWaitingForNeutralWhilePreservingControllerPresence() async {
+        let state = readyState(receiver: "Valve 0x28DE:0x1304")
+        let session = ManualEventSession()
+        let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+        await waitUntil(model: model) { model.isInitialized }
+        await waitUntil(model: model) { await session.startCount == 1 }
+        await session.send(.waitingForController("Valve 0x28DE:0x1304"))
+        await session.send(.controllerConnected)
+        await session.send(.batteryUpdated(.init(chargeState: .discharging, percentage: 75)))
+        model.isEnabled = true
+        await waitUntil(model: model) { model.status == .waitingForNeutral }
+        await session.send(.outputArmed)
+        await waitUntil(model: model) { model.isRunning && model.status == .active }
+
+        await session.send(.outputDisarmed)
+        await waitUntil(model: model) { !model.isRunning && model.status == .waitingForNeutral }
+
+        XCTAssertTrue(model.controllerConnected)
+        XCTAssertEqual(model.batteryStatus?.percentage, 75)
+        XCTAssertEqual(model.readiness.output, .waiting)
+        XCTAssertEqual(model.readiness.nextAction, .releaseTrackpads)
+
+        await session.send(.outputArmed)
+        await waitUntil(model: model) { model.isRunning && model.status == .active }
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,
