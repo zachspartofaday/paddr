@@ -50,11 +50,21 @@ public protocol TrackpadOutputDispatching: Sendable {
     /// For a singleton input, throws before posting that action. A successful singleton return
     /// means the action was posted. Callers that need partial-batch accounting dispatch singly.
     func dispatch(_ actions: [TrackpadOutputAction]) throws
+    /// Dispatches a single action only while `shouldAdmit()` remains true immediately before
+    /// posting. Returns `false` if admission was revoked before posting so callers do not
+    /// record unposted obligations.
+    func dispatch(_ action: TrackpadOutputAction, shouldAdmit: () -> Bool) throws -> Bool
     /// Forget subpoint motion at an output/controller epoch boundary.
     func resetMouseMotion()
 }
 
 public extension TrackpadOutputDispatching {
+    func dispatch(_ action: TrackpadOutputAction, shouldAdmit: () -> Bool) throws -> Bool {
+        guard shouldAdmit() else { return false }
+        try dispatch([action])
+        return true
+    }
+
     func resetMouseMotion() {}
 }
 
@@ -116,22 +126,42 @@ public final class CGEventOutput: TrackpadOutputDispatching, Sendable {
     public func dispatch(_ actions: [TrackpadOutputAction]) throws {
         try mouseState.withLock { state in
             for action in actions {
-                switch action {
-                case let .mouseMove(dx, dy):
-                    try postMouseMove(dx: dx, dy: dy, state: &state)
-                case let .mouseButton(button, isPressed):
-                    try postMouseButton(button, isPressed: isPressed)
-                    if isPressed {
-                        state.heldButtons.insert(button)
-                    } else {
-                        state.heldButtons.remove(button)
-                    }
-                case let .scroll(dx, dy):
-                    try postScroll(dx: dx, dy: dy)
-                case let .key(key, isPressed):
-                    try postKey(key, isPressed: isPressed)
-                }
+                _ = try dispatchAction(action, state: &state, shouldAdmit: { true })
             }
+        }
+    }
+
+    public func dispatch(
+        _ action: TrackpadOutputAction,
+        shouldAdmit: () -> Bool
+    ) throws -> Bool {
+        try mouseState.withLock { state in
+            try dispatchAction(action, state: &state, shouldAdmit: shouldAdmit)
+        }
+    }
+
+    private func dispatchAction(
+        _ action: TrackpadOutputAction,
+        state: inout MouseState,
+        shouldAdmit: () -> Bool
+    ) throws -> Bool {
+        switch action {
+        case let .mouseMove(dx, dy):
+            return try postMouseMove(dx: dx, dy: dy, state: &state, shouldAdmit: shouldAdmit)
+        case let .mouseButton(button, isPressed):
+            guard try postMouseButton(button, isPressed: isPressed, shouldAdmit: shouldAdmit) else {
+                return false
+            }
+            if isPressed {
+                state.heldButtons.insert(button)
+            } else {
+                state.heldButtons.remove(button)
+            }
+            return true
+        case let .scroll(dx, dy):
+            return try postScroll(dx: dx, dy: dy, shouldAdmit: shouldAdmit)
+        case let .key(key, isPressed):
+            return try postKey(key, isPressed: isPressed, shouldAdmit: shouldAdmit)
         }
     }
 
@@ -141,10 +171,13 @@ public final class CGEventOutput: TrackpadOutputDispatching, Sendable {
 
     private func postMouseButton(
         _ button: MouseButtonBinding,
-        isPressed: Bool
-    ) throws {
+        isPressed: Bool,
+        shouldAdmit: () -> Bool
+    ) throws -> Bool {
         #if canImport(CoreGraphics)
-        guard let location = currentMouseLocation() else {
+        let location = currentMouseLocation()
+        guard shouldAdmit() else { return false }
+        guard let location else {
             let transition = isPressed ? "down" : "up"
             throw PaddrError.output(
                 "Could not determine the mouse location for a \(button.rawValue) mouse-button \(transition) event."
@@ -163,6 +196,7 @@ public final class CGEventOutput: TrackpadOutputDispatching, Sendable {
             x: location.x,
             y: location.y
         ))
+        return true
         #else
         throw PaddrError.output("CoreGraphics output is unavailable.")
         #endif
@@ -171,14 +205,18 @@ public final class CGEventOutput: TrackpadOutputDispatching, Sendable {
     private func postMouseMove(
         dx: Double,
         dy: Double,
-        state: inout MouseState
-    ) throws {
+        state: inout MouseState,
+        shouldAdmit: () -> Bool
+    ) throws -> Bool {
         #if canImport(CoreGraphics)
         guard dx.isFinite, dy.isFinite,
               abs(dx) < Double(Int64.max) / 2, abs(dy) < Double(Int64.max) / 2 else {
             throw PaddrError.output("Mouse movement must be finite and within the supported range.")
         }
-        guard dx != 0 || dy != 0, let current = currentMouseLocation() else { return }
+        guard dx != 0 || dy != 0 else { return shouldAdmit() }
+        let current = currentMouseLocation()
+        guard shouldAdmit() else { return false }
+        guard let current else { return true }
         let destination = CGPoint(x: current.x + dx, y: current.y + dy)
         guard destination.x.isFinite, destination.y.isFinite else {
             throw PaddrError.output("Mouse destination must be finite.")
@@ -199,21 +237,28 @@ public final class CGEventOutput: TrackpadOutputDispatching, Sendable {
             deltaY: deltaY
         ))
         state.deltaRemainder = accumulated - SIMD2(Double(deltaX), Double(deltaY))
+        return true
         #else
         throw PaddrError.output("CoreGraphics output is unavailable.")
         #endif
     }
 
-    private func postScroll(dx: Double, dy: Double) throws {
+    private func postScroll(
+        dx: Double,
+        dy: Double,
+        shouldAdmit: () -> Bool
+    ) throws -> Bool {
         #if canImport(CoreGraphics)
         guard dx.isFinite, dy.isFinite else {
             throw PaddrError.output("Scroll output must be finite.")
         }
-        guard dx != 0 || dy != 0 else { return }
+        guard dx != 0 || dy != 0 else { return shouldAdmit() }
+        guard shouldAdmit() else { return false }
         try postEvent(.scroll(
             horizontal: Self.clampedScrollValue(dx),
             vertical: Self.clampedScrollValue(dy)
         ))
+        return true
         #else
         throw PaddrError.output("CoreGraphics output is unavailable.")
         #endif
@@ -227,9 +272,15 @@ public final class CGEventOutput: TrackpadOutputDispatching, Sendable {
         return Int32(rounded)
     }
 
-    private func postKey(_ key: KeyBinding, isPressed: Bool) throws {
+    private func postKey(
+        _ key: KeyBinding,
+        isPressed: Bool,
+        shouldAdmit: () -> Bool
+    ) throws -> Bool {
         #if canImport(CoreGraphics)
+        guard shouldAdmit() else { return false }
         try postEvent(.key(code: key.keyCode, isPressed: isPressed))
+        return true
         #else
         throw PaddrError.output("CoreGraphics output is unavailable.")
         #endif

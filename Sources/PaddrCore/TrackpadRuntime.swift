@@ -303,9 +303,11 @@ public enum TrackpadRuntime {
         var controllerEpoch: ControllerEpoch?
         var controllerLive = false
         var lastAcceptedReportUptime: UInt64?
+        var lastAcceptedProcessedUptime: UInt64?
         // Tracks state-report freshness separately from link-status-only keepalives so
         // mapped holds expire at the state deadline even when wireless link frames continue.
         var lastStateReportUptime: UInt64?
+        var lastStateProcessedUptime: UInt64?
         // The dongle carries one controller slot per interface; Paddr drives one controller,
         // so the first slot with evidence is adopted and other slots are ignored until loss.
         var activeSlot: Int?
@@ -449,7 +451,9 @@ public enum TrackpadRuntime {
         func loseController() throws {
             activeSlot = nil
             lastAcceptedReportUptime = nil
+            lastAcceptedProcessedUptime = nil
             lastStateReportUptime = nil
+            lastStateProcessedUptime = nil
             controllerLive = false
             sensorObservation = .init()
             try releaseEpochOutputs()
@@ -457,22 +461,40 @@ public enum TrackpadRuntime {
             onEvent?(.controllerLost(summary()))
         }
 
+        func deadlineReached(since previous: UInt64?, at uptime: UInt64) -> Bool {
+            guard let previous, uptime >= previous else { return false }
+            return uptime - previous >= controllerLossDeadlineNanoseconds
+        }
+
         func loseControllerIfDeadlineReached(at uptime: UInt64) throws {
-            guard let lastAccepted = lastAcceptedReportUptime,
-                  uptime >= lastAccepted,
-                  uptime - lastAccepted >= controllerLossDeadlineNanoseconds
+            guard deadlineReached(since: lastAcceptedReportUptime, at: uptime) else { return }
+            try loseController()
+        }
+
+        func loseControllerIfDeadlineReached(atTimestamp timestamp: UInt64, processedAt now: UInt64) throws {
+            guard deadlineReached(since: lastAcceptedReportUptime, at: timestamp)
+                || deadlineReached(since: lastAcceptedProcessedUptime, at: now)
             else { return }
             try loseController()
         }
 
         func expireStaleOutputStateIfDeadlineReached(at uptime: UInt64) throws {
-            guard let epoch = controllerEpoch,
-                  let lastState = lastStateReportUptime,
-                  uptime >= lastState,
-                  uptime - lastState >= controllerLossDeadlineNanoseconds
+            guard deadlineReached(since: lastStateReportUptime, at: uptime) else { return }
+            try expireStaleOutputState()
+        }
+
+        func expireStaleOutputStateIfDeadlineReached(atTimestamp timestamp: UInt64, processedAt now: UInt64) throws {
+            guard deadlineReached(since: lastStateReportUptime, at: timestamp)
+                || deadlineReached(since: lastStateProcessedUptime, at: now)
             else { return }
+            try expireStaleOutputState()
+        }
+
+        func expireStaleOutputState() throws {
+            guard let epoch = controllerEpoch else { return }
             let wasArmed = epoch.isArmed
             lastStateReportUptime = nil
+            lastStateProcessedUptime = nil
             try releaseEpochOutputs()
             if wasArmed {
                 onEvent?(.outputDisarmed)
@@ -553,10 +575,11 @@ public enum TrackpadRuntime {
                     if let wirelessConnected = TritonParser.parseWirelessConnection(bytes) {
                         if wirelessConnected {
                             if let activeSlot, activeSlot != report.slot { return }
-                            try loseControllerIfDeadlineReached(at: timestamp)
+                            try loseControllerIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                             activeSlot = report.slot
                             lastAcceptedReportUptime = timestamp
-                            try expireStaleOutputStateIfDeadlineReached(at: timestamp)
+                            lastAcceptedProcessedUptime = now
+                            try expireStaleOutputStateIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                             if !controllerLive {
                                 controllerLive = true
                                 onEvent?(.controllerConnected)
@@ -568,8 +591,8 @@ public enum TrackpadRuntime {
                     }
                     if let battery = TritonParser.parseBatteryStatus(bytes) {
                         guard activeSlot == report.slot else { return }
-                        try loseControllerIfDeadlineReached(at: timestamp)
-                        try expireStaleOutputStateIfDeadlineReached(at: timestamp)
+                        try loseControllerIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
+                        try expireStaleOutputStateIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                         guard controllerLive, activeSlot == report.slot else { return }
                         onEvent?(.batteryUpdated(battery))
                         return
@@ -579,11 +602,13 @@ public enum TrackpadRuntime {
                     }
                     let pads = state.pads
                     if let activeSlot, activeSlot != report.slot { return }
-                    try loseControllerIfDeadlineReached(at: timestamp)
-                    try expireStaleOutputStateIfDeadlineReached(at: timestamp)
+                    try loseControllerIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
+                    try expireStaleOutputStateIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                     activeSlot = report.slot
                     lastAcceptedReportUptime = timestamp
+                    lastAcceptedProcessedUptime = now
                     lastStateReportUptime = timestamp
+                    lastStateProcessedUptime = now
                     reportCount += 1
 
                     if !controllerLive {
@@ -1001,7 +1026,10 @@ private final class SessionEventBuffer: Sendable {
                     }
                 } + [.outputReleased(revision: revision)]
             case let .controllerLost(summary):
-                snapshot = [.controllerLost(summary)]
+                snapshot = preservingReleaseAcknowledgement(
+                    base: [.controllerLost(summary)],
+                    from: snapshot
+                )
             case .progress:
                 break
             case .stopped, .receiverRemoved, .receiverUnavailable, .failed:

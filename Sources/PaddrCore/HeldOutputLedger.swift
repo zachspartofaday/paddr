@@ -58,10 +58,9 @@ final class HeldOutputLedger: TrackpadOutputDispatching, Sendable {
             var dispatched: [TrackpadOutputAction] = []
             dispatched.reserveCapacity(actions.count)
             for action in actions {
-                guard shouldAdmit() else {
+                guard try state.sink.dispatch(action, shouldAdmit: shouldAdmit) else {
                     return (dispatched, true)
                 }
-                try state.sink.dispatch([action])
                 Self.recordSuccessful(action, in: &state.pending)
                 dispatched.append(action)
             }

@@ -2553,6 +2553,165 @@ final class RuntimeTests: XCTestCase {
         ])
     }
 
+    #if canImport(CoreGraphics)
+    func testDisableDuringMousePointerLookupPreventsPostAndEmitsReleaseAck() throws {
+        // Mouse button press: disabling the gate while looking up the cursor location
+        // must prevent the mouse-down from posting and still emit the release ack.
+        do {
+            let clock = ManualUptimeClock()
+            let events = EventRecorder()
+            let gate = OutputGate(enabled: true)
+            let posts = Mutex<[CGEventRequest]>([])
+            let output = CGEventOutput(
+                currentMouseLocation: {
+                    if gate.isEnabled { gate.setEnabled(false) }
+                    return .zero
+                },
+                postEvent: { request in
+                    posts.withLock { $0.append(request) }
+                }
+            )
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(heldLeftReport(), at: 5_000_000),
+                .wake(at: 10_000_000),
+                .stop,
+            ])
+            var configuration = PaddrConfiguration.default
+            configuration.left.mode = .dpad
+            configuration.left.dpadKeys.up = "mouse-left"
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(posts.withLock { $0 }, [])
+            XCTAssertTrue(events.events.contains(.outputReleased(revision: 1)))
+        }
+
+        // Mouse movement: disabling during pointer lookup must also suppress the move event.
+        do {
+            let clock = ManualUptimeClock()
+            let events = EventRecorder()
+            let gate = OutputGate(enabled: true)
+            let posts = Mutex<[CGEventRequest]>([])
+            let lookupCount = Mutex(0)
+            let output = CGEventOutput(
+                currentMouseLocation: {
+                    lookupCount.withLock { $0 += 1 }
+                    if gate.isEnabled { gate.setEnabled(false) }
+                    return .zero
+                },
+                postEvent: { request in
+                    posts.withLock { $0.append(request) }
+                }
+            )
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(report(leftTouched: true, rightTouched: false, leftX: 0), at: 4_000_000),
+                .report(report(leftTouched: true, rightTouched: false, leftX: 8000), at: 8_000_000),
+                .wake(at: 12_000_000),
+                .stop,
+            ])
+            var configuration = PaddrConfiguration.default
+            configuration.left.mode = .mouse
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(lookupCount.withLock { $0 }, 1)
+            XCTAssertEqual(posts.withLock { $0 }, [])
+            XCTAssertTrue(events.events.contains(.outputReleased(revision: 1)))
+        }
+    }
+    #endif
+
+    func testDelayedStateReportCrossingWallClockDeadlineDisarmsInsteadOfEmitting() throws {
+        let clock = ManualUptimeClock()
+        let events = EventRecorder()
+        let output = RecordingOutput()
+        let hid = ScriptedHID(clock: clock, steps: [
+            .report(neutralReport(), at: 0),
+            .report([0x46, 2], at: 800_000_000),
+            .delayedReport(heldLeftReport(), receivedAt: 999_000_000, processedAt: 1_020_000_000),
+            .wake(at: 1_020_000_001),
+            .report(neutralReport(), at: 1_030_000_000),
+            .report(heldLeftReport(), at: 1_040_000_000),
+            .stop,
+        ])
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+
+        _ = try run(
+            configuration: configuration,
+            hid: hid,
+            clock: clock,
+            output: output,
+            events: events
+        )
+
+        let space = try KeyCatalog.resolve("space")
+        XCTAssertTrue(events.events.contains(.outputDisarmed))
+        // Controller remained connected via the 800 ms keepalive, so it was not lost,
+        // and only the post-neutral press at 1040 ms emitted a single space press/release.
+        XCTAssertFalse(events.events.contains { if case .controllerLost = $0 { true } else { false } })
+        XCTAssertEqual(output.actions, [
+            .key(space, isPressed: true),
+            .key(space, isPressed: false),
+        ])
+        XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 2)
+    }
+
+    func testSessionEventBufferPreservesReleaseAcknowledgementAcrossControllerReconnectOverflow() async {
+        let produced = Mutex(false)
+        let session = TrackpadSession { _, _, _, token, emit in
+            let summary = TrackpadRunSummary(reportCount: 1, actionCount: 0)
+            emit(.waitingForController("Fake receiver"))
+            emit(.controllerConnected)
+            emit(.outputArmed)
+            emit(.outputReleased(revision: 2))
+            emit(.controllerLost(summary))
+            emit(.controllerConnected)
+            for _ in 0 ..< 70 {
+                emit(.progress(summary))
+            }
+            produced.withLock { $0 = true }
+            while token.shouldContinue {
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            return TrackpadRunResult(summary: summary, termination: .stopped)
+        }
+
+        let stream = await session.start(configuration: .default)
+        while !produced.withLock({ $0 }) {
+            await Task.yield()
+        }
+        await session.stop()
+
+        var received: [TrackpadSessionEvent] = []
+        for await event in stream {
+            received.append(event)
+        }
+
+        XCTAssertTrue(
+            received.contains(.outputReleased(revision: 2)),
+            "Expected .outputReleased(revision: 2) to survive reconnect + buffer overflow; got \(received)"
+        )
+        XCTAssertTrue(received.contains(.controllerConnected))
+    }
+
     private func run(
         configuration: PaddrConfiguration = .default,
         observeOnly: Bool = false,
