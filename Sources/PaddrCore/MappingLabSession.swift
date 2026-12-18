@@ -188,6 +188,7 @@ public struct MappingLabSession: Sendable {
     private var epoch: ControllerEpoch?
     private var sensorObservation = ControllerSensorObservation()
     private var lastStateReportUptime: UInt64?
+    private var lastStateProcessedUptime: UInt64?
     private var nextActionID: UInt64 = 1
 
     public init(
@@ -213,6 +214,7 @@ public struct MappingLabSession: Sendable {
     public mutating func resetSession() {
         sensorObservation = ControllerSensorObservation()
         lastStateReportUptime = nil
+        lastStateProcessedUptime = nil
         rebuildEpoch(for: configuration)
     }
 
@@ -251,12 +253,19 @@ public struct MappingLabSession: Sendable {
             return []
         }
 
-        if let lastState = lastStateReportUptime,
-           (now >= lastState && now - lastState >= TrackpadRuntime.controllerLossDeadlineNanoseconds)
-           || (timestamp >= lastState && timestamp - lastState >= TrackpadRuntime.controllerLossDeadlineNanoseconds) {
+        let timestampExpired = lastStateReportUptime.map { lastState in
+            timestamp >= lastState
+                && timestamp - lastState >= TrackpadRuntime.controllerLossDeadlineNanoseconds
+        } ?? false
+        let processingExpired = lastStateProcessedUptime.map { lastProcessed in
+            now >= lastProcessed
+                && now - lastProcessed >= TrackpadRuntime.controllerLossDeadlineNanoseconds
+        } ?? false
+        if timestampExpired || processingExpired {
             resetSession()
         }
         lastStateReportUptime = timestamp
+        lastStateProcessedUptime = now
         snapshot.reportCount += 1
 
         sensorObservation.observe(state, at: now)

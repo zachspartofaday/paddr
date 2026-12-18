@@ -318,6 +318,84 @@ final class MappingLabTests: XCTestCase {
         XCTAssertFalse(lab.snapshot.isArmed)
     }
 
+    func testMappingLabMatchesTrackpadRuntimeAcrossDelayedStateStaleDeadline() throws {
+        var config = PaddrConfiguration.default
+        config.left.mode = .dpad
+        config.left.dpadKeys.up = "space"
+
+        // Case A: neutral at 0, keepalive at 800 ms, delayed held state stamped 999 ms processed at 1020 ms.
+        // Both TrackpadRuntime and MappingLabSession must expire/disarm and emit zero output.
+        do {
+            let neutral = makeState(timestamp: 0)
+            let held = makeState(timestamp: 999_000_000, left: (true, false, 0, 28_000))
+            let clock = LabClock()
+            let output = RecordingLabOutput()
+            let hid = DelayedLabHID(
+                steps: [
+                    (encodeStateReport(neutral), 0, 0),
+                    ([0x46, 2], 800_000_000, 800_000_000),
+                    (encodeStateReport(held), 999_000_000, 1_020_000_000),
+                ],
+                clock: clock
+            )
+            _ = try TrackpadRuntime.run(
+                configuration: config,
+                observeOnly: false,
+                outputGate: OutputGate(enabled: true),
+                stopToken: TrackpadStopToken(),
+                dependencies: TrackpadRuntimeDependencies(
+                    openHID: { hid },
+                    makeOutput: { output },
+                    uptimeNanoseconds: { clock.now }
+                )
+            )
+
+            var lab = MappingLabSession(configuration: config)
+            let labActions = lab.process(neutral, at: 0) + lab.process(held, at: 1_020_000_000)
+
+            XCTAssertEqual(output.actions, [])
+            XCTAssertEqual(labActions, [])
+            XCTAssertFalse(lab.snapshot.isArmed)
+        }
+
+        // Case B: freshly drained back-to-back reports inside the 1 s freshness window stay armed in both.
+        do {
+            let neutral = makeState(timestamp: 0)
+            let held = makeState(timestamp: 1, left: (true, false, 0, 28_000))
+            let release = makeState(timestamp: 2)
+            let clock = LabClock()
+            let output = RecordingLabOutput()
+            let hid = DelayedLabHID(
+                steps: [
+                    (encodeStateReport(neutral), 0, 999_999_999),
+                    (encodeStateReport(held), 1, 1_000_000_000),
+                    (encodeStateReport(release), 2, 1_000_000_001),
+                ],
+                clock: clock
+            )
+            _ = try TrackpadRuntime.run(
+                configuration: config,
+                observeOnly: false,
+                outputGate: OutputGate(enabled: true),
+                stopToken: TrackpadStopToken(),
+                dependencies: TrackpadRuntimeDependencies(
+                    openHID: { hid },
+                    makeOutput: { output },
+                    uptimeNanoseconds: { clock.now }
+                )
+            )
+
+            var lab = MappingLabSession(configuration: config)
+            let labActions = lab.process(neutral, at: 999_999_999)
+                + lab.process(held, at: 1_000_000_000)
+                + lab.process(release, at: 1_000_000_001)
+
+            XCTAssertEqual(labActions, output.actions)
+            XCTAssertEqual(labActions.map(\.description), ["key space down", "key space up"])
+            XCTAssertTrue(lab.snapshot.isArmed)
+        }
+    }
+
     private func makeState(
         timestamp: UInt64,
         left: (Bool, Bool, Int16, Int16) = (false, false, 0, 0),
@@ -443,14 +521,44 @@ private final class GatedLabHID: TrackpadHIDStreaming, Sendable {
     }
 }
 
+private final class DelayedLabHID: TrackpadHIDStreaming, Sendable {
+    let summaryDescription = "Delayed Lab Puck"
+    private let steps: [([UInt8], UInt64, UInt64)]
+    private let clock: LabClock
+
+    init(steps: [([UInt8], UInt64, UInt64)], clock: LabClock) {
+        self.steps = steps
+        self.clock = clock
+    }
+
+    func stream(
+        shouldContinue: () -> Bool,
+        onWake: () throws -> Void,
+        onReport: (TrackpadHIDReport) throws -> Void
+    ) throws -> TrackpadStreamTermination {
+        for (bytes, receivedAt, processedAt) in steps {
+            guard shouldContinue() else { break }
+            clock.now = processedAt
+            try onReport(TrackpadHIDReport(slot: 0, bytes: bytes, timestampNanoseconds: receivedAt))
+        }
+        return .stopped
+    }
+}
+
 private final class RecordingLabOutput: TrackpadOutputDispatching, Sendable {
+    private let recorded = Mutex<[TrackpadOutputAction]>([])
     private let onAction: @Sendable (TrackpadOutputAction) -> Void
 
-    init(onAction: @escaping @Sendable (TrackpadOutputAction) -> Void) {
+    init(onAction: @escaping @Sendable (TrackpadOutputAction) -> Void = { _ in }) {
         self.onAction = onAction
     }
 
+    var actions: [TrackpadOutputAction] {
+        recorded.withLock { $0 }
+    }
+
     func dispatch(_ actions: [TrackpadOutputAction]) throws {
+        recorded.withLock { $0.append(contentsOf: actions) }
         for action in actions {
             onAction(action)
         }

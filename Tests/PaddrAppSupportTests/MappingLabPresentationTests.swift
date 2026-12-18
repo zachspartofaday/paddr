@@ -263,6 +263,51 @@ final class MappingLabPresentationTests: XCTestCase {
             "Must not open lab while real macOS outputs are still releasing"
         )
         XCTAssertFalse(releasingModel.openMappingLab())
+
+        // Also block opening Mapping Lab while a replaced session's stop() is blocked,
+        // even after Restore Defaults overwrites status with .defaultsRestored.
+        var editableDoc = ConfigurationProfileDocument.default
+        let blockedProfile = try editableDoc.createProfile(named: "BlockedStopLab")
+        try editableDoc.activateProfile(id: blockedProfile.id)
+        let savedDoc = editableDoc
+        let blockedSession = BlockingStopLabSession()
+        let blockedModel = PaddrMenuModel(dependencies: MenuDependencies(
+            session: blockedSession,
+            loadProfiles: { ConfigurationProfileLoadResult(document: savedDoc) },
+            saveProfiles: { _ in },
+            probeReceiver: { "Valve 0x28DE:0x1304" },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+        let blockedReady = await waitUntil { blockedModel.isInitialized && blockedModel.controllerConnected }
+        XCTAssertTrue(blockedReady)
+        blockedModel.isEnabled = true
+        await blockedSession.armOutput()
+        let becameActive = await waitUntil { blockedModel.status == .active }
+        XCTAssertTrue(becameActive)
+
+        blockedModel.configuration.left.sensitivity = 3
+        blockedModel.saveAndApply()
+        await blockedSession.waitForBlockedStop()
+
+        blockedModel.isEnabled = false
+        XCTAssertEqual(blockedModel.readiness.output, .releasing)
+        XCTAssertFalse(blockedModel.canOpenMappingLab)
+
+        XCTAssertTrue(blockedModel.restoreDefaults(discardChanges: true))
+        XCTAssertEqual(blockedModel.status, .defaultsRestored)
+        XCTAssertEqual(blockedModel.readiness.output, .releasing)
+        XCTAssertFalse(blockedModel.canOpenMappingLab)
+        XCTAssertFalse(blockedModel.openMappingLab())
+
+        await blockedSession.releaseStop()
+        let becameIdle = await waitUntil { blockedModel.readiness.output == .idle }
+        XCTAssertTrue(becameIdle)
+        XCTAssertTrue(blockedModel.canOpenMappingLab)
+        XCTAssertTrue(blockedModel.openMappingLab())
+        blockedModel.closeMappingLab()
     }
 
     func testRapidCloseReopenIsolatesEpochsAndThrottlesClockOverlap() async throws {
@@ -379,5 +424,66 @@ private actor LabFixtureSession: TrackpadSessionControlling {
         continuation?.finish()
         continuation = nil
         return .clean
+    }
+}
+
+private actor BlockingStopLabSession: TrackpadSessionControlling {
+    private var continuation: AsyncStream<TrackpadSessionEvent>.Continuation?
+    private var stopBlocked = false
+    private var stopStartedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var stopReleaseContinuation: CheckedContinuation<Void, Never>?
+    private var stopAlreadyReleased = false
+
+    func start(
+        configuration: PaddrConfiguration,
+        observeOnly: Bool,
+        outputGate: OutputGate?
+    ) async -> AsyncStream<TrackpadSessionEvent> {
+        let (stream, continuation) = AsyncStream<TrackpadSessionEvent>.makeStream()
+        self.continuation = continuation
+        continuation.yield(.waitingForController("Fake puck"))
+        continuation.yield(.controllerConnected)
+        return stream
+    }
+
+    func armOutput() {
+        continuation?.yield(.outputArmed)
+    }
+
+    @discardableResult
+    func stop() async -> TrackpadSessionStopOutcome {
+        if !stopAlreadyReleased {
+            stopBlocked = true
+            let waiters = stopStartedWaiters
+            stopStartedWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+            await withCheckedContinuation { continuation in
+                if stopAlreadyReleased {
+                    continuation.resume()
+                } else {
+                    stopReleaseContinuation = continuation
+                }
+            }
+        }
+        continuation?.finish()
+        continuation = nil
+        return .clean
+    }
+
+    func waitForBlockedStop() async {
+        if stopBlocked { return }
+        await withCheckedContinuation { continuation in
+            if stopBlocked {
+                continuation.resume()
+            } else {
+                stopStartedWaiters.append(continuation)
+            }
+        }
+    }
+
+    func releaseStop() {
+        stopAlreadyReleased = true
+        stopReleaseContinuation?.resume()
+        stopReleaseContinuation = nil
     }
 }
