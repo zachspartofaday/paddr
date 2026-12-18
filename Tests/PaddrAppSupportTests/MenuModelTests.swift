@@ -4870,6 +4870,52 @@ final class MenuModelTests: XCTestCase {
         XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Off")
     }
 
+    func testRestoreDefaultsDuringBlockedReplacedSessionStopKeepsReleasingReadinessAndNotifiesCompletion() async {
+        let state = readyState(receiver: "Valve 0x28DE:0x1304")
+        state.loadedConfiguration.left.sensitivity = 1
+        let session = GatedSession(blockedStops: [1])
+        let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.armOutput()
+        await waitUntil(model: model) { model.status == .active }
+
+        model.configuration.left.sensitivity = 3
+        model.saveAndApply()
+        await session.waitForStop(1)
+
+        model.isEnabled = false
+        XCTAssertEqual(model.readiness.output, .releasing)
+        XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Releasing")
+
+        // Restoring defaults publishes .defaultsRestored while teardown is still blocked;
+        // readiness and menu bar presentation must remain Releasing until stop() returns.
+        XCTAssertTrue(model.restoreDefaults(discardChanges: true))
+        XCTAssertEqual(model.status, .defaultsRestored)
+        XCTAssertEqual(model.readiness.output, .releasing)
+        XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Releasing")
+
+        let observationNotified = Mutex(false)
+        withObservationTracking {
+            _ = model.readiness.output
+        } onChange: {
+            observationNotified.withLock { $0 = true }
+        }
+        var statusCallbacksAfterRestore = 0
+        model.statusDidChange = { statusCallbacksAfterRestore += 1 }
+
+        await session.releaseStop(1)
+        await waitUntil(model: model) { model.readiness.output == .idle }
+
+        XCTAssertTrue(
+            observationNotified.withLock { $0 },
+            "Readiness observers must be notified when the blocked teardown completes"
+        )
+        XCTAssertGreaterThan(statusCallbacksAfterRestore, 0)
+        XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Off")
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,

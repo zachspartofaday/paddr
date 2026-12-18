@@ -102,7 +102,13 @@ public final class PaddrMenuModel {
     @ObservationIgnored private var storageWriteBlocked = false
     @ObservationIgnored private var sessionID: UUID?
     @ObservationIgnored private var sessionConfiguration: PaddrConfiguration?
-    @ObservationIgnored private var sessionTeardownCount = 0
+    private var sessionTeardownCount = 0 {
+        didSet {
+            guard (oldValue == 0) != (sessionTeardownCount == 0) else { return }
+            statusDidChange?()
+        }
+    }
+
     @ObservationIgnored private var pendingReleaseRevision: UInt64?
     @ObservationIgnored private var lifecycleEpoch: UInt64 = 0
     @ObservationIgnored private var initializationTask: Task<Void, Never>? {
@@ -1003,7 +1009,7 @@ public final class PaddrMenuModel {
             if shouldRestart {
                 sessionTeardownCount += 1
                 let stopOutcome = await dependencies.session.stop()
-                sessionTeardownCount -= 1
+                sessionTeardownCount = max(0, sessionTeardownCount - 1)
                 guard configurationEpoch == operation,
                       terminationState == .idle else {
                     recordConfigurationDidNotCommit(operation: operation)
@@ -1208,10 +1214,11 @@ public final class PaddrMenuModel {
     /// Output was turned off while a restart was still stopping the old worker.
     /// The restart has already cleared the session, so nothing is pending for
     /// `isReleasingOutput` and the switch stays available, but mapped input is
-    /// not released until that stop returns. The status says so; readiness must
-    /// agree with it instead of showing output as off.
+    /// not released until that stop returns. Readiness tracks the live teardown
+    /// directly so unrelated draft status messages (such as Restore Defaults)
+    /// cannot clear releasing state prematurely.
     private var isStoppingReplacedSession: Bool {
-        !isEnabled && status == .releasingOutputs
+        !isEnabled && sessionTeardownCount > 0
     }
 
     private func resolvePendingRelease() {
@@ -1285,7 +1292,7 @@ public final class PaddrMenuModel {
         if !sessionAlreadyStopped {
             sessionTeardownCount += 1
             stopOutcome = await dependencies.session.stop()
-            sessionTeardownCount -= 1
+            sessionTeardownCount = max(0, sessionTeardownCount - 1)
             guard isCurrent(operation) else { return nil }
         }
         resolvePendingRelease()
