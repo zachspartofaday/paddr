@@ -33,11 +33,30 @@ User-visible changes to Paddr are recorded here. Release entries describe confir
 - Use "puck" and "zone" consistently, title-case menu commands and
   **Open Setup…**, show ready states in the success colour, and draw menu-bar
   status tints from the same status colours as the window.
-- Show that mapped input is still releasing, instead of **Off**, when output is
-  turned off while a save is restarting it.
+- Show that mapped input is still releasing, instead of **Off**, in both the
+  configuration window and menu bar when output is stopping or restarting.
+- Tighten output safety boundaries: stop emitting immediately when output is
+  disabled mid-batch, ignore reports captured before enable so pre-enable input
+  cannot arm or fire mappings, and expire stale controller state after one
+  second even while wireless keepalive packets continue arriving.
+- Reconcile overlapping profile saves so the running session always matches the
+  final persisted profile, keep same-frame shared-binding handoffs continuous
+  without re-triggering, and require releasing an activation grip or pad held
+  when gyro calibration finishes.
+- Reduce menu-bar work by skipping callbacks and icon/menu rebuilds for
+  high-frequency sensor/progress updates and while the menu is closed.
+- Add inline **Export Draft…** and **Reload Profiles…** recovery controls when
+  another process modifies `~/.config/Paddr/config.json`.
+- Switch CLI argument parsing to a single pass (handling flag-named profiles
+  and rejecting duplicate/conflicting options) and make `--dry-run` inspect
+  IORegistry metadata without opening HID devices.
+- Cancel active preview animations and queued arrival timers on the project
+  website if Reduce Motion is turned on after load, and add `npm run check`
+  for static asset and behavior smoke checks.
 - Keep the key plates on the four-way zone map clear of the zone dividers and
   the pad's edge.
-- Product screenshots in `docs/images` predate this layout.
+- Product screenshots in `docs/images` predate this layout; attended hardware
+  acceptance steps are recorded in `docs/validation/RELEASE_ACCEPTANCE.md`.
 
 ## 2.1.0 — 2026-10-29
 

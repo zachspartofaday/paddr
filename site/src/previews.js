@@ -173,17 +173,51 @@ function round(value) {
 export function setUpPreviews(reducedMotion) {
   const rows = document.querySelectorAll('.sheet--previews tbody tr');
   const arrivals = [];
+  const pendingTimers = new Set();
+  const activePlaybacks = new Set();
   let nextStart = 0;
+
+  function schedule(callback, delay) {
+    const id = window.setTimeout(() => {
+      pendingTimers.delete(id);
+      callback();
+    }, delay);
+    pendingTimers.add(id);
+    return id;
+  }
+
+  function cancelAllMotion() {
+    for (const id of pendingTimers) {
+      window.clearTimeout(id);
+    }
+    pendingTimers.clear();
+    arrivals.length = 0;
+    nextStart = 0;
+    for (const playback of [...activePlaybacks]) {
+      playback.cancel();
+    }
+  }
+
+  // Reduce Motion can be turned on while a preview is already playing or queued.
+  // Cancel active animations and pending timers immediately so drawings return
+  // to their resting pose.
+  reducedMotion.addEventListener('change', () => {
+    if (reducedMotion.matches) cancelAllMotion();
+  });
 
   // Rows that come into view together start a beat apart, in reading order,
   // so the whole run is over within a few seconds.
   function startArrivals() {
+    if (reducedMotion.matches) {
+      arrivals.length = 0;
+      return;
+    }
     const now = performance.now();
     arrivals.sort((a, b) => a.order - b.order);
     for (const { play } of arrivals.splice(0)) {
       const start = Math.max(now, nextStart);
       nextStart = start + 280;
-      window.setTimeout(play, start - now);
+      schedule(play, start - now);
     }
   }
 
@@ -196,15 +230,31 @@ export function setUpPreviews(reducedMotion) {
     const play = () => {
       if (playing || reducedMotion.matches) return;
       playing = true;
-      animateSequence(build(drawing, row), { defaultTransition: { ease: standard } }).then(() => {
-        playing = false;
-      });
+      const controls = animateSequence(build(drawing, row), { defaultTransition: { ease: standard } });
+      const playback = {
+        finish() {
+          activePlaybacks.delete(playback);
+          playing = false;
+        },
+        cancel() {
+          activePlaybacks.delete(playback);
+          playing = false;
+          if (typeof controls.cancel === 'function') {
+            controls.cancel();
+          } else if (typeof controls.stop === 'function') {
+            controls.stop();
+          }
+        }
+      };
+      activePlaybacks.add(playback);
+      Promise.resolve(controls).then(playback.finish, playback.finish);
     };
 
     const stop = inView(
       row,
       () => {
-        if (!arrivals.length) window.setTimeout(startArrivals, 40);
+        if (reducedMotion.matches) return;
+        if (!arrivals.length) schedule(startArrivals, 40);
         arrivals.push({ order, play });
         stop();
       },

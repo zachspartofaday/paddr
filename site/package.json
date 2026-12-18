@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "check": "node scripts/smoke-check.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

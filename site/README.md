@@ -12,9 +12,12 @@ Node 20.19 or later, or 22.12 or later.
 cd site
 npm ci
 npm run build
+npm run check
 ```
 
-The site is written to `site/dist/`. That folder is not committed.
+The site is written to `site/dist/`. That folder is not committed. `npm run check`
+verifies the built assets, static no-script fallback, appearance switch, and
+mid-playback Reduce Motion cancellation.
 
 `npm run dev` serves the page with live reload while editing. `npm run preview`
 serves the built `dist/` folder.
