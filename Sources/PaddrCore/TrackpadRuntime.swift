@@ -286,6 +286,7 @@ public enum TrackpadRuntime {
         stopToken: TrackpadStopToken,
         duration: Duration? = nil,
         dependencies: TrackpadRuntimeDependencies = .live,
+        reportTap: LiveControllerReportTap? = nil,
         onEvent: (@Sendable (TrackpadSessionEvent) -> Void)? = nil,
         onAction: (@Sendable (String) -> Void)? = nil
     ) throws -> TrackpadRunResult {
@@ -600,7 +601,6 @@ public enum TrackpadRuntime {
                     guard let state = TritonParser.parseControllerState(bytes, timestampNanoseconds: timestamp) else {
                         return
                     }
-                    let pads = state.pads
                     if let activeSlot, activeSlot != report.slot { return }
                     try loseControllerIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                     try expireStaleOutputStateIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
@@ -618,6 +618,9 @@ public enum TrackpadRuntime {
                     try reconcileOutputGate()
                     sensorObservation.observe(state, at: now)
                     sensorObservation.expire(at: now)
+                    if let reportTap, !observedGate.isEnabled {
+                        reportTap.emit(state, at: now)
+                    }
                     guard observedGate.isEnabled else {
                         publishSensors(at: now)
                         if reportCount.isMultiple(of: 100) { onEvent?(.progress(summary())) }
@@ -637,19 +640,13 @@ public enum TrackpadRuntime {
                     guard var epoch = controllerEpoch else { return }
 
                     if !epoch.isArmed {
-                        guard pads.isNeutral, epoch.rearMapper.isNeutral(state.rearButtons),
-                              epoch.gripMapper.isNeutral(state.grips),
-                              validated.gripTouch == .unassigned
-                              || SensorFreshness.isFresh(timestamp, at: now) else {
+                        let gripsFresh = validated.gripTouch == .unassigned
+                            || SensorFreshness.isFresh(timestamp, at: now)
+                        guard try epoch.armIfNeutral(state: state, at: now, gripsFresh: gripsFresh) else {
                             controllerEpoch = epoch
                             publishSensors(at: now)
                             return
                         }
-                        _ = try epoch.leftMapper.process(pads.left)
-                        _ = try epoch.rightMapper.process(pads.right)
-                        _ = epoch.gripMapper.process(state.grips)
-                        _ = epoch.gyroMapper.process(state, at: now)
-                        epoch.isArmed = true
                         controllerEpoch = epoch
                         onEvent?(.outputArmed)
                         publishSensors(at: now)
@@ -658,21 +655,13 @@ public enum TrackpadRuntime {
                     }
 
                     let gateRevision = observedGate.revision
-                    var frameSources: [(OutputSource, [TrackpadOutputAction])] = [
-                        (.leftPad, try epoch.leftMapper.process(pads.left)),
-                        (.rightPad, try epoch.rightMapper.process(pads.right)),
-                    ]
-                    for (source, action) in epoch.rearMapper.process(state.rearButtons) {
-                        frameSources.append((source, [action]))
-                    }
-                    if SensorFreshness.isFresh(timestamp, at: now),
-                       sensorObservation.lastGripUptime.map({ timestamp >= $0 }) ?? true {
-                        for (source, action) in epoch.gripMapper.process(state.grips) {
-                            frameSources.append((source, [action]))
-                        }
-                    }
-                    frameSources.append((.gyro, epoch.gyroMapper.process(state, at: now)))
-                    let actions = epoch.arbiter.processFrame(frameSources)
+                    let acceptGrips = SensorFreshness.isFresh(timestamp, at: now)
+                        && (sensorObservation.lastGripUptime.map { timestamp >= $0 } ?? true)
+                    let actions = try epoch.processFrame(
+                        state: state,
+                        at: now,
+                        acceptGrips: acceptGrips
+                    )
                     let revoked = try dispatchAdmitted(actions, gateRevision: gateRevision)
                     if revoked || !isOutputAdmitted(forRevision: gateRevision) {
                         if stopToken.shouldContinue {
@@ -709,7 +698,7 @@ public enum TrackpadRuntime {
     }
 }
 
-private struct ControllerEpoch {
+struct ControllerEpoch: Sendable {
     var leftMapper: PadMapper
     var rightMapper: PadMapper
     var rearMapper: RearButtonMapper
@@ -725,10 +714,50 @@ private struct ControllerEpoch {
         gripMapper = try GripTouchMapper(configuration: configuration.gripTouch)
         gyroMapper = GyroMapper(configuration: configuration.gyro, calibrationMode: gyroCalibrationMode)
     }
+
+    mutating func armIfNeutral(
+        state: TritonControllerState,
+        at now: UInt64,
+        gripsFresh: Bool
+    ) throws -> Bool {
+        guard state.pads.isNeutral,
+              rearMapper.isNeutral(state.rearButtons),
+              gripMapper.isNeutral(state.grips),
+              gripsFresh else {
+            return false
+        }
+        _ = try leftMapper.process(state.pads.left)
+        _ = try rightMapper.process(state.pads.right)
+        _ = gripMapper.process(state.grips)
+        _ = gyroMapper.process(state, at: now)
+        isArmed = true
+        return true
+    }
+
+    mutating func processFrame(
+        state: TritonControllerState,
+        at now: UInt64,
+        acceptGrips: Bool
+    ) throws -> [TrackpadOutputAction] {
+        var frameSources: [(OutputSource, [TrackpadOutputAction])] = [
+            (.leftPad, try leftMapper.process(state.pads.left)),
+            (.rightPad, try rightMapper.process(state.pads.right)),
+        ]
+        for (source, action) in rearMapper.process(state.rearButtons) {
+            frameSources.append((source, [action]))
+        }
+        if acceptGrips {
+            for (source, action) in gripMapper.process(state.grips) {
+                frameSources.append((source, [action]))
+            }
+        }
+        frameSources.append((.gyro, gyroMapper.process(state, at: now)))
+        return arbiter.processFrame(frameSources)
+    }
 }
 
 // One logical owner per physical button preserves duplicate key/mouse bindings.
-private struct RearButtonMapper {
+struct RearButtonMapper: Sendable {
     private var bindings: [RearButton: HeldOutput] = [:]
     private var previous = TritonRearButtonState()
 
@@ -769,7 +798,7 @@ private struct RearButtonMapper {
     }
 }
 
-private extension TrackpadPair {
+extension TrackpadPair {
     var isNeutral: Bool {
         !left.isTouched && !left.isClicked && !right.isTouched && !right.isClicked
     }
@@ -805,6 +834,19 @@ public actor TrackpadSession: TrackpadSessionControlling {
 
     public init(runtime: @escaping Runtime = TrackpadSession.liveRuntime) {
         self.runtime = runtime
+    }
+
+    public init(reportTap: LiveControllerReportTap?) {
+        runtime = { configuration, observeOnly, outputGate, stopToken, onEvent in
+            try TrackpadRuntime.run(
+                configuration: configuration,
+                observeOnly: observeOnly,
+                outputGate: outputGate,
+                stopToken: stopToken,
+                reportTap: reportTap,
+                onEvent: onEvent
+            )
+        }
     }
 
     public func start(

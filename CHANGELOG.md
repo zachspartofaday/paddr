@@ -33,6 +33,12 @@ User-visible changes to Paddr are recorded here. Release entries describe confir
 - Use "puck" and "zone" consistently, title-case menu commands and
   **Open Setup…**, show ready states in the success colour, and draw menu-bar
   status tints from the same status colours as the window.
+- Add **Live Mapping Lab** (**Try Draft…** in the floating status bar, or
+  Shift-Command-T) to test unsaved mapping drafts with live controller input
+  while **Enable output** is off—showing Liquid Glass live touch lenses,
+  highlighted zones, activation-blocker diagnostics, a simulated pointer/scroll
+  target, currently held outputs, and a VoiceOver textual summary without
+  sending events to macOS, writing profiles, or opening a second HID reader.
 - Show that mapped input is still releasing, instead of **Off**, in both the
   configuration window and menu bar when output is stopping or restarting.
 - Tighten output safety boundaries: stop emitting immediately when output is

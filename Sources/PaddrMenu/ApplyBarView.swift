@@ -288,6 +288,15 @@ struct ApplyBarView: View {
             .help("Connection details")
             .paddrAccessibilityID("status", "details")
             .popover(isPresented: $showsConnectionDetails) { connectionDetails }
+            Button("Try Draft…") { _ = model.openMappingLab() }
+                .paddrActionButton(.secondary)
+                .fixedSize()
+                .disabled(!model.canOpenMappingLab)
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .help(model.isEnabled
+                    ? Text("Turn off Enable output to test your draft in Live Mapping Lab")
+                    : Text("Test your current draft with live controller input without sending events to macOS"))
+                .paddrAccessibilityID("lab", "open")
             if showsBattery {
                 Label {
                     Text("Battery \(battery.compactValue)")

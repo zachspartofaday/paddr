@@ -170,6 +170,7 @@ public struct PadMapper: Sendable {
 
     private var previous: TrackpadSample?
     private var activeZones: Set<ButtonZone> = []
+    var currentActiveZones: Set<ButtonZone> { activeZones }
     private var tapOrigin: (x: Int16, y: Int16, timestamp: UInt64)?
     private var tapEligible = false
     private var tapStabilizing = false
@@ -488,7 +489,7 @@ public struct PadMapper: Sendable {
         return actions
     }
 
-    private func binding(for zone: ButtonZone) -> String {
+    func binding(for zone: ButtonZone) -> String {
         if configuration.zoneLayout == .gridNine {
             switch zone {
             case .topLeft: return configuration.gridKeys.topLeft
@@ -571,7 +572,7 @@ public struct PadMapper: Sendable {
             + amount * (mouseAccelerationMaximumGain - mouseAccelerationMinimumGain) * smoothstep
     }
 
-    private static func isInsideMouseDeadzone(_ sample: TrackpadSample, deadzone: Double) -> Bool {
+    static func isInsideMouseDeadzone(_ sample: TrackpadSample, deadzone: Double) -> Bool {
         guard deadzone > 0 else { return false }
         let x = Double(sample.x) / 32_768.0
         let y = Double(sample.y) / 32_768.0

@@ -79,6 +79,10 @@ struct GyroMapper: Sendable {
     private var filteredRate = SIMD2<Double>(repeating: 0)
     private(set) var status: GyroStatus
 
+    var isWaitingForActivationRelease: Bool {
+        bias != nil && !activationReleased && configuration.activation != .always
+    }
+
     init(configuration: GyroConfiguration, calibrationMode: GyroCalibrationMode = .onRequest) {
         self.configuration = configuration
         self.calibrationMode = calibrationMode
