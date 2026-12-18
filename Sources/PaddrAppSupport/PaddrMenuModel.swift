@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Observation
 import PaddrCore
@@ -93,7 +94,10 @@ public final class PaddrMenuModel {
     public private(set) var isSearchingForPuck = false
 
     @ObservationIgnored private let dependencies: MenuDependencies
-    @ObservationIgnored private let outputGate = OutputGate(enabled: false)
+    @ObservationIgnored private let outputGate = OutputGate(
+        enabled: false,
+        uptimeNanoseconds: { DispatchTime.now().uptimeNanoseconds }
+    )
     @ObservationIgnored private var profileDocument = ConfigurationProfileDocument.default
     @ObservationIgnored private var storageWriteBlocked = false
     @ObservationIgnored private var sessionID: UUID?
@@ -1535,7 +1539,7 @@ public final class PaddrMenuModel {
         case .stopped, .receiverRemoved, .receiverUnavailable, .failed:
             isSessionEnding = true
         case .connecting, .waitingForController, .controllerConnected, .batteryUpdated, .sensorsUpdated,
-             .outputArmed, .outputReleased, .progress, .controllerLost:
+             .outputArmed, .outputDisarmed, .outputReleased, .progress, .controllerLost:
             isSessionEnding = false
         }
         var shouldScheduleReconnect = false
@@ -1567,6 +1571,10 @@ public final class PaddrMenuModel {
                 isRunning = true
                 resolvePendingRelease()
                 publishStatus(.active)
+            case .outputDisarmed:
+                guard controllerConnected else { break }
+                isRunning = false
+                if isEnabled { publishStatus(.waitingForNeutral) }
             case let .outputReleased(revision):
                 if let pending = pendingReleaseRevision, revision < pending { break }
                 isRunning = false

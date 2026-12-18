@@ -94,11 +94,18 @@ public struct OutputGateSnapshot: Equatable, Sendable {
     public let isEnabled: Bool
     public let revision: UInt64
     public let gyroCalibrationRevision: UInt64
+    public let enabledAtUptime: UInt64?
 
-    public init(isEnabled: Bool, revision: UInt64, gyroCalibrationRevision: UInt64 = 0) {
+    public init(
+        isEnabled: Bool,
+        revision: UInt64,
+        gyroCalibrationRevision: UInt64 = 0,
+        enabledAtUptime: UInt64? = nil
+    ) {
         self.isEnabled = isEnabled
         self.revision = revision
         self.gyroCalibrationRevision = gyroCalibrationRevision
+        self.enabledAtUptime = enabledAtUptime
     }
 }
 
@@ -107,19 +114,28 @@ public final class OutputGate: Sendable {
         var isEnabled: Bool
         var revision: UInt64 = 0
         var gyroCalibrationRevision: UInt64 = 0
+        var enabledAtUptime: UInt64?
     }
 
     private let state: Mutex<State>
+    private let uptimeNanoseconds: (@Sendable () -> UInt64)?
 
-    public init(enabled: Bool = true) {
-        state = Mutex(State(isEnabled: enabled))
+    public init(
+        enabled: Bool = true,
+        uptimeNanoseconds: (@Sendable () -> UInt64)? = nil
+    ) {
+        self.uptimeNanoseconds = uptimeNanoseconds
+        let initialUptime = enabled ? uptimeNanoseconds?() : nil
+        state = Mutex(State(isEnabled: enabled, enabledAtUptime: initialUptime))
     }
 
     @discardableResult
     public func setEnabled(_ enabled: Bool) -> UInt64 {
-        state.withLock { state in
+        let timestamp = enabled ? uptimeNanoseconds?() : nil
+        return state.withLock { state in
             state.isEnabled = enabled
             state.revision &+= 1
+            state.enabledAtUptime = timestamp
             return state.revision
         }
     }
@@ -141,8 +157,12 @@ public final class OutputGate: Sendable {
 
     public var snapshot: OutputGateSnapshot {
         state.withLock {
-            OutputGateSnapshot(isEnabled: $0.isEnabled, revision: $0.revision,
-                               gyroCalibrationRevision: $0.gyroCalibrationRevision)
+            OutputGateSnapshot(
+                isEnabled: $0.isEnabled,
+                revision: $0.revision,
+                gyroCalibrationRevision: $0.gyroCalibrationRevision,
+                enabledAtUptime: $0.enabledAtUptime
+            )
         }
     }
 }
@@ -174,6 +194,7 @@ public enum TrackpadSessionEvent: Equatable, Sendable {
     case batteryUpdated(ControllerBatteryStatus)
     case sensorsUpdated(ControllerSensorStatus)
     case outputArmed
+    case outputDisarmed
     case outputReleased(revision: UInt64)
     case progress(TrackpadRunSummary)
     case controllerLost(TrackpadRunSummary)
@@ -282,10 +303,20 @@ public enum TrackpadRuntime {
         var controllerEpoch: ControllerEpoch?
         var controllerLive = false
         var lastAcceptedReportUptime: UInt64?
+        var lastAcceptedProcessedUptime: UInt64?
+        // Tracks state-report freshness separately from link-status-only keepalives so
+        // mapped holds expire at the state deadline even when wireless link frames continue.
+        var lastStateReportUptime: UInt64?
+        var lastStateProcessedUptime: UInt64?
         // The dongle carries one controller slot per interface; Paddr drives one controller,
         // so the first slot with evidence is adopted and other slots are ignored until loss.
         var activeSlot: Int?
         var observedGate = outputGate?.snapshot ?? OutputGateSnapshot(isEnabled: true, revision: 0)
+        var outputAdmissionNotBeforeUptime: UInt64? = if outputGate != nil, observedGate.isEnabled {
+            observedGate.enabledAtUptime ?? dependencies.uptimeNanoseconds()
+        } else {
+            nil
+        }
         var reportCount = 0
         var actionCount = 0
         var sensorObservation = ControllerSensorObservation()
@@ -294,6 +325,13 @@ public enum TrackpadRuntime {
 
         func summary() -> TrackpadRunSummary {
             TrackpadRunSummary(reportCount: reportCount, actionCount: actionCount)
+        }
+
+        func isOutputAdmitted(forRevision expectedRevision: UInt64) -> Bool {
+            guard stopToken.shouldContinue else { return false }
+            guard let outputGate else { return true }
+            let current = outputGate.snapshot
+            return current.isEnabled && current.revision == expectedRevision
         }
 
         func publishSensors(at now: UInt64, force: Bool = false) {
@@ -312,10 +350,38 @@ public enum TrackpadRuntime {
             onEvent?(.sensorsUpdated(status))
         }
 
-        func dispatchMapped(_ actions: [TrackpadOutputAction]) throws {
-            if !observeOnly { try output.dispatch(actions) }
+        func dispatchCleanup(_ actions: [TrackpadOutputAction]) throws {
+            if !observeOnly {
+                for action in actions {
+                    try output.releaseIfPending(action)
+                }
+            }
             actionCount += actions.count
             for action in actions { onAction?(action.description) }
+        }
+
+        func dispatchAdmitted(_ actions: [TrackpadOutputAction], gateRevision: UInt64) throws -> Bool {
+            guard !actions.isEmpty else {
+                return !isOutputAdmitted(forRevision: gateRevision)
+            }
+            if observeOnly {
+                var revoked = false
+                for action in actions {
+                    guard isOutputAdmitted(forRevision: gateRevision) else {
+                        revoked = true
+                        break
+                    }
+                    actionCount += 1
+                    onAction?(action.description)
+                }
+                return revoked
+            }
+            let (dispatched, revoked) = try output.dispatch(actions) {
+                isOutputAdmitted(forRevision: gateRevision)
+            }
+            actionCount += dispatched.count
+            for action in dispatched { onAction?(action.description) }
+            return revoked
         }
 
         func expireSensors(at now: UInt64) throws {
@@ -329,7 +395,7 @@ public enum TrackpadRuntime {
                 }
                 epoch.gyroMapper.expire(at: now)
                 controllerEpoch = epoch
-                try dispatchMapped(releases)
+                try dispatchCleanup(releases)
             }
             if controllerLive { publishSensors(at: now) }
         }
@@ -361,7 +427,7 @@ public enum TrackpadRuntime {
                 for release in releases {
                     guard !observeOnly else { continue }
                     do {
-                        try output.dispatch([release])
+                        try output.releaseIfPending(release)
                     } catch {
                         dispatchFailures.append("\(release.description): \(error)")
                     }
@@ -385,6 +451,9 @@ public enum TrackpadRuntime {
         func loseController() throws {
             activeSlot = nil
             lastAcceptedReportUptime = nil
+            lastAcceptedProcessedUptime = nil
+            lastStateReportUptime = nil
+            lastStateProcessedUptime = nil
             controllerLive = false
             sensorObservation = .init()
             try releaseEpochOutputs()
@@ -392,12 +461,47 @@ public enum TrackpadRuntime {
             onEvent?(.controllerLost(summary()))
         }
 
+        func deadlineReached(since previous: UInt64?, at uptime: UInt64) -> Bool {
+            guard let previous, uptime >= previous else { return false }
+            return uptime - previous >= controllerLossDeadlineNanoseconds
+        }
+
         func loseControllerIfDeadlineReached(at uptime: UInt64) throws {
-            guard let lastAccepted = lastAcceptedReportUptime,
-                  uptime >= lastAccepted,
-                  uptime - lastAccepted >= controllerLossDeadlineNanoseconds
+            guard deadlineReached(since: lastAcceptedReportUptime, at: uptime) else { return }
+            try loseController()
+        }
+
+        func loseControllerIfDeadlineReached(atTimestamp timestamp: UInt64, processedAt now: UInt64) throws {
+            guard deadlineReached(since: lastAcceptedReportUptime, at: timestamp)
+                || deadlineReached(since: lastAcceptedProcessedUptime, at: now)
             else { return }
             try loseController()
+        }
+
+        func expireStaleOutputStateIfDeadlineReached(at uptime: UInt64) throws {
+            guard deadlineReached(since: lastStateReportUptime, at: uptime) else { return }
+            try expireStaleOutputState()
+        }
+
+        func expireStaleOutputStateIfDeadlineReached(atTimestamp timestamp: UInt64, processedAt now: UInt64) throws {
+            guard deadlineReached(since: lastStateReportUptime, at: timestamp)
+                || deadlineReached(since: lastStateProcessedUptime, at: now)
+            else { return }
+            try expireStaleOutputState()
+        }
+
+        func expireStaleOutputState() throws {
+            guard let epoch = controllerEpoch else { return }
+            let wasArmed = epoch.isArmed
+            lastStateReportUptime = nil
+            lastStateProcessedUptime = nil
+            try releaseEpochOutputs()
+            if wasArmed {
+                onEvent?(.outputDisarmed)
+            }
+            if controllerLive {
+                publishSensors(at: dependencies.uptimeNanoseconds(), force: true)
+            }
         }
 
         func reconcileOutputGate() throws {
@@ -408,9 +512,22 @@ public enum TrackpadRuntime {
             guard gateChanged || calibrationRequested else { return }
             observedGate = current
             let now = dependencies.uptimeNanoseconds()
-            if gateChanged, !current.isEnabled {
-                try releaseEpochOutputs()
-                onEvent?(.outputReleased(revision: current.revision))
+            if gateChanged {
+                if !current.isEnabled {
+                    outputAdmissionNotBeforeUptime = nil
+                    try releaseEpochOutputs()
+                    onEvent?(.outputReleased(revision: current.revision))
+                    if controllerLive { publishSensors(at: now, force: true) }
+                    return
+                }
+                let wasArmed = controllerEpoch?.isArmed == true
+                if controllerEpoch != nil || !output.pendingOutputs.isEmpty {
+                    try releaseEpochOutputs()
+                }
+                if wasArmed {
+                    onEvent?(.outputDisarmed)
+                }
+                outputAdmissionNotBeforeUptime = current.enabledAtUptime ?? now
                 if controllerLive { publishSensors(at: now, force: true) }
                 return
             }
@@ -439,6 +556,7 @@ public enum TrackpadRuntime {
                     try reconcileOutputGate()
                     let now = dependencies.uptimeNanoseconds()
                     try loseControllerIfDeadlineReached(at: now)
+                    try expireStaleOutputStateIfDeadlineReached(at: now)
                     try expireSensors(at: now)
                 },
                 onReport: { report in
@@ -457,9 +575,11 @@ public enum TrackpadRuntime {
                     if let wirelessConnected = TritonParser.parseWirelessConnection(bytes) {
                         if wirelessConnected {
                             if let activeSlot, activeSlot != report.slot { return }
-                            try loseControllerIfDeadlineReached(at: timestamp)
+                            try loseControllerIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                             activeSlot = report.slot
                             lastAcceptedReportUptime = timestamp
+                            lastAcceptedProcessedUptime = now
+                            try expireStaleOutputStateIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                             if !controllerLive {
                                 controllerLive = true
                                 onEvent?(.controllerConnected)
@@ -471,7 +591,8 @@ public enum TrackpadRuntime {
                     }
                     if let battery = TritonParser.parseBatteryStatus(bytes) {
                         guard activeSlot == report.slot else { return }
-                        try loseControllerIfDeadlineReached(at: timestamp)
+                        try loseControllerIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
+                        try expireStaleOutputStateIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                         guard controllerLive, activeSlot == report.slot else { return }
                         onEvent?(.batteryUpdated(battery))
                         return
@@ -481,9 +602,13 @@ public enum TrackpadRuntime {
                     }
                     let pads = state.pads
                     if let activeSlot, activeSlot != report.slot { return }
-                    try loseControllerIfDeadlineReached(at: timestamp)
+                    try loseControllerIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
+                    try expireStaleOutputStateIfDeadlineReached(atTimestamp: timestamp, processedAt: now)
                     activeSlot = report.slot
                     lastAcceptedReportUptime = timestamp
+                    lastAcceptedProcessedUptime = now
+                    lastStateReportUptime = timestamp
+                    lastStateProcessedUptime = now
                     reportCount += 1
 
                     if !controllerLive {
@@ -494,6 +619,13 @@ public enum TrackpadRuntime {
                     sensorObservation.observe(state, at: now)
                     sensorObservation.expire(at: now)
                     guard observedGate.isEnabled else {
+                        publishSensors(at: now)
+                        if reportCount.isMultiple(of: 100) { onEvent?(.progress(summary())) }
+                        return
+                    }
+                    // Reports captured before the current enable cycle cannot arm or emit output;
+                    // passive observation above still processes them.
+                    guard outputAdmissionNotBeforeUptime.map({ timestamp >= $0 }) ?? true else {
                         publishSensors(at: now)
                         if reportCount.isMultiple(of: 100) { onEvent?(.progress(summary())) }
                         return
@@ -525,6 +657,7 @@ public enum TrackpadRuntime {
                         return
                     }
 
+                    let gateRevision = observedGate.revision
                     let left = try epoch.leftMapper.process(pads.left)
                     let right = try epoch.rightMapper.process(pads.right)
                     var actions = epoch.arbiter.process(left, from: .leftPad)
@@ -539,7 +672,13 @@ public enum TrackpadRuntime {
                         }
                     }
                     actions += epoch.arbiter.process(epoch.gyroMapper.process(state, at: now), from: .gyro)
-                    try dispatchMapped(actions)
+                    let revoked = try dispatchAdmitted(actions, gateRevision: gateRevision)
+                    if revoked || !isOutputAdmitted(forRevision: gateRevision) {
+                        if stopToken.shouldContinue {
+                            try reconcileOutputGate()
+                        }
+                        return
+                    }
                     controllerEpoch = epoch
                     publishSensors(at: now)
                     if reportCount.isMultiple(of: 100) { onEvent?(.progress(summary())) }
@@ -876,15 +1015,21 @@ private final class SessionEventBuffer: Sendable {
             case .outputArmed:
                 snapshot = [.controllerConnected, .outputArmed] + latestBatterySnapshot(in: snapshot)
                     + latestSensorsSnapshot(in: snapshot)
+            case .outputDisarmed:
+                snapshot = [.controllerConnected, .outputDisarmed] + latestBatterySnapshot(in: snapshot)
+                    + latestSensorsSnapshot(in: snapshot)
             case let .outputReleased(revision):
                 snapshot = snapshot.filter { event in
                     switch event {
-                    case .outputArmed, .outputReleased: false
+                    case .outputArmed, .outputDisarmed, .outputReleased: false
                     default: true
                     }
                 } + [.outputReleased(revision: revision)]
             case let .controllerLost(summary):
-                snapshot = [.controllerLost(summary)]
+                snapshot = preservingReleaseAcknowledgement(
+                    base: [.controllerLost(summary)],
+                    from: snapshot
+                )
             case .progress:
                 break
             case .stopped, .receiverRemoved, .receiverUnavailable, .failed:
@@ -940,7 +1085,7 @@ private extension TrackpadSessionEvent {
     var isControllerState: Bool {
         switch self {
         case .connecting, .waitingForController, .controllerConnected, .batteryUpdated, .sensorsUpdated,
-             .outputArmed, .outputReleased, .controllerLost:
+             .outputArmed, .outputDisarmed, .outputReleased, .controllerLost:
             true
         case .progress, .stopped, .receiverRemoved, .receiverUnavailable, .failed:
             false

@@ -113,6 +113,36 @@ final class HeldOutputLedgerTests: XCTestCase {
             .mouseButton(.left, isPressed: false),
         ])
     }
+
+    func testAdmittedDispatchHaltsMidBatchWhenRevokedAndReleaseIfPendingSkipsUnpostedOutputs() throws {
+        let sink = DeterministicOutput()
+        let ledger = HeldOutputLedger(output: sink)
+        let space = try KeyCatalog.resolve("space")
+        let returnKey = try KeyCatalog.resolve("return")
+        var remainingAdmissions = 1
+
+        let result = try ledger.dispatch([
+            .key(space, isPressed: true),
+            .key(returnKey, isPressed: true),
+        ]) {
+            guard remainingAdmissions > 0 else { return false }
+            remainingAdmissions -= 1
+            return true
+        }
+
+        XCTAssertTrue(result.revoked)
+        XCTAssertEqual(result.dispatched, [.key(space, isPressed: true)])
+        XCTAssertEqual(ledger.pendingOutputs, [.key(space)])
+
+        try ledger.releaseIfPending(.key(returnKey, isPressed: false))
+        try ledger.releaseIfPending(.key(space, isPressed: false))
+
+        XCTAssertEqual(ledger.pendingOutputs, [])
+        XCTAssertEqual(sink.committed, [
+            .key(space, isPressed: true),
+            .key(space, isPressed: false),
+        ])
+    }
 }
 
 private final class DeterministicOutput: TrackpadOutputDispatching, Sendable {

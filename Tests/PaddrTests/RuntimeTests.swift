@@ -2101,6 +2101,617 @@ final class RuntimeTests: XCTestCase {
         }
     }
 
+    func testMidBatchGateDisableStopsRemainingPressesAndReleasesPrefixBeforeAck() throws {
+        let clock = ManualUptimeClock()
+        let timeline = TimelineRecorder()
+        let gate = OutputGate(enabled: true)
+        let output = RecordingOutput { action in
+            timeline.append("action:\(action.description)")
+            if action.description == "key space down" {
+                gate.setEnabled(false)
+            }
+        }
+        let events = EventRecorder { event in
+            if case let .outputReleased(revision) = event {
+                timeline.append("event:outputReleased(\(revision))")
+            }
+        }
+        let hid = ScriptedHID(clock: clock, steps: [
+            .report(neutralReport(), at: 0),
+            .report(report(leftTouched: true, rightTouched: true), at: 10),
+            .wake(at: 20),
+            .stop,
+        ])
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+        configuration.right.mode = .dpad
+        configuration.right.dpadKeys.up = "return"
+
+        let result = try run(
+            configuration: configuration,
+            outputGate: gate,
+            hid: hid,
+            clock: clock,
+            output: output,
+            events: events
+        )
+
+        let space = try KeyCatalog.resolve("space")
+        XCTAssertEqual(output.actions, [
+            .key(space, isPressed: true),
+            .key(space, isPressed: false),
+        ])
+        XCTAssertEqual(result.summary.actionCount, 1)
+        XCTAssertEqual(timeline.entries, [
+            "action:key space down",
+            "action:key space up",
+            "event:outputReleased(1)",
+        ])
+    }
+
+    func testMidBatchStopTokenStopsRemainingPressesAndReleasesOnlyDispatchedPrefix() throws {
+        let clock = ManualUptimeClock()
+        let token = TrackpadStopToken()
+        let output = RecordingOutput { action in
+            if action.description == "key space down" {
+                token.requestStop()
+            }
+        }
+        let hid = ScriptedHID(clock: clock, steps: [
+            .report(neutralReport(), at: 0),
+            .report(report(leftTouched: true, rightTouched: true), at: 10),
+            .wake(at: 20),
+        ])
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+        configuration.right.mode = .dpad
+        configuration.right.dpadKeys.up = "return"
+
+        let result = try TrackpadRuntime.run(
+            configuration: configuration,
+            observeOnly: false,
+            outputGate: OutputGate(enabled: true),
+            stopToken: token,
+            dependencies: TrackpadRuntimeDependencies(
+                openHID: { hid },
+                makeOutput: { output },
+                uptimeNanoseconds: { clock.now }
+            )
+        )
+
+        let space = try KeyCatalog.resolve("space")
+        XCTAssertEqual(result.termination, .stopped)
+        XCTAssertEqual(output.actions, [
+            .key(space, isPressed: true),
+            .key(space, isPressed: false),
+        ])
+        XCTAssertFalse(token.hasPendingOutputs)
+    }
+
+    func testMidBatchGateDisableRetriesFailOnceReleaseAndSuppressesAckOnPersistentFailure() throws {
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+        configuration.right.mode = .dpad
+        configuration.right.dpadKeys.up = "return"
+        let space = try KeyCatalog.resolve("space")
+
+        // Fail once on release, then succeed on retry: ack fires after release commits.
+        do {
+            let clock = ManualUptimeClock()
+            let gate = OutputGate(enabled: true)
+            let output = RevokingFailingReleaseOutput(failReleaseCount: 1) { action in
+                if action == .key(space, isPressed: true) { gate.setEnabled(false) }
+            }
+            let events = EventRecorder()
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(report(leftTouched: true, rightTouched: true), at: 10),
+                .wake(at: 20),
+                .stop,
+            ])
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(output.attempts, [
+                .key(space, isPressed: true),
+                .key(space, isPressed: false),
+                .key(space, isPressed: false),
+            ])
+            XCTAssertEqual(output.committed, [
+                .key(space, isPressed: true),
+                .key(space, isPressed: false),
+            ])
+            XCTAssertEqual(outputReleasedEvents(in: events.lifecycleEvents), [.outputReleased(revision: 1)])
+        }
+
+        // Persistent release failure: return is never attempted, ack is never emitted, pending remains.
+        do {
+            let clock = ManualUptimeClock()
+            let gate = OutputGate(enabled: true)
+            let token = TrackpadStopToken()
+            let output = RevokingFailingReleaseOutput(failReleaseCount: .max) { action in
+                if action == .key(space, isPressed: true) { gate.setEnabled(false) }
+            }
+            let events = EventRecorder()
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(report(leftTouched: true, rightTouched: true), at: 10),
+                .wake(at: 20),
+            ])
+
+            XCTAssertThrowsError(try TrackpadRuntime.run(
+                configuration: configuration,
+                observeOnly: false,
+                outputGate: gate,
+                stopToken: token,
+                dependencies: TrackpadRuntimeDependencies(
+                    openHID: { hid },
+                    makeOutput: { output },
+                    uptimeNanoseconds: { clock.now }
+                ),
+                onEvent: events.record
+            ))
+
+            XCTAssertFalse(output.attempts.contains { $0.description.contains("return") })
+            XCTAssertEqual(outputReleasedEvents(in: events.lifecycleEvents), [])
+            XCTAssertTrue(token.hasPendingOutputs)
+        }
+    }
+
+    func testRapidOffOnBetweenReportsAndMidBatchReleasesPriorHoldAndRequiresFreshNeutral() throws {
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+        configuration.right.mode = .dpad
+        configuration.right.dpadKeys.up = "return"
+        let space = try KeyCatalog.resolve("space")
+
+        // Coalesced off/on between reports: prior hold releases and still-held input cannot re-press.
+        do {
+            let clock = ManualUptimeClock()
+            let gate = OutputGate(enabled: true)
+            let output = RecordingOutput()
+            let events = EventRecorder()
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(heldLeftReport(), at: 10),
+                .perform {
+                    gate.setEnabled(false)
+                    gate.setEnabled(true)
+                },
+                .report(heldLeftReport(), at: 20),
+                .report(neutralReport(), at: 30),
+                .report(heldLeftReport(), at: 40),
+                .report(neutralReport(), at: 50),
+            ])
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(output.actions, [
+                .key(space, isPressed: true),
+                .key(space, isPressed: false),
+                .key(space, isPressed: true),
+                .key(space, isPressed: false),
+            ])
+            XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 2)
+        }
+
+        // Coalesced off/on mid-batch: return is never pressed, space releases, neutral is required.
+        do {
+            let clock = ManualUptimeClock()
+            let gate = OutputGate(enabled: true)
+            let output = RecordingOutput { action in
+                if action == .key(space, isPressed: true), gate.snapshot.revision == 0 {
+                    gate.setEnabled(false)
+                    gate.setEnabled(true)
+                }
+            }
+            let events = EventRecorder()
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(report(leftTouched: true, rightTouched: true), at: 10),
+                .report(heldLeftReport(), at: 20),
+                .report(neutralReport(), at: 30),
+                .report(heldLeftReport(), at: 40),
+                .report(neutralReport(), at: 50),
+            ])
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(output.actions, [
+                .key(space, isPressed: true),
+                .key(space, isPressed: false),
+                .key(space, isPressed: true),
+                .key(space, isPressed: false),
+            ])
+            XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 2)
+        }
+    }
+
+    func testReportsCapturedBeforeEnableCannotArmOrEmitWhilePassiveObservationContinues() throws {
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+        let space = try KeyCatalog.resolve("space")
+
+        // Without injected gate clock (runtime observes enable boundary at wake/report uptime).
+        do {
+            let clock = ManualUptimeClock()
+            let gate = OutputGate(enabled: false)
+            let output = RecordingOutput()
+            let events = EventRecorder()
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(sensorRuntimeReport(tick: 10_000), at: 10_000_000),
+                .report(sensorRuntimeReport(tick: 60_000), at: 60_000_000),
+                .perform {
+                    clock.set(130_000_000)
+                    gate.setEnabled(true)
+                },
+                .delayedReport(sensorRuntimeReport(tick: 120_000), receivedAt: 120_000_000, processedAt: 131_000_000),
+                .delayedReport(
+                    sensorRuntimeReport(tick: 124_000, grips: 0x2000_0000, padHeld: true),
+                    receivedAt: 124_000_000,
+                    processedAt: 132_000_000
+                ),
+                .report(sensorRuntimeReport(tick: 140_000, grips: 0x2000_0000, padHeld: true), at: 140_000_000),
+                .report(sensorRuntimeReport(tick: 150_000), at: 150_000_000),
+                .report(sensorRuntimeReport(tick: 160_000, padHeld: true), at: 160_000_000),
+                .report(sensorRuntimeReport(tick: 170_000), at: 170_000_000),
+            ])
+
+            let result = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            // Only the post-enable neutral (150ms) + press (160ms) + release (170ms) emit output.
+            XCTAssertEqual(result.summary.reportCount, 8)
+            XCTAssertEqual(output.actions, [
+                .key(space, isPressed: true),
+                .key(space, isPressed: false),
+            ])
+            XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 1)
+            // Passive sensor observation still observed the pre-enable grip contact.
+            let sawLeftGrip = events.events.contains { event in
+                if case let .sensorsUpdated(status) = event {
+                    return status.grips?.leftTouched == true
+                }
+                return false
+            }
+            XCTAssertTrue(sawLeftGrip)
+        }
+
+        // With clock-stamped gate: pre-enable delayed reports are rejected, while a report
+        // received immediately after enable is admitted even if drained a millisecond later.
+        do {
+            let clock = ManualUptimeClock()
+            let gate = OutputGate(enabled: false, uptimeNanoseconds: { clock.now })
+            let output = RecordingOutput()
+            let events = EventRecorder()
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 10_000_000),
+                .perform {
+                    clock.set(30_000_000)
+                    gate.setEnabled(true)
+                },
+                .delayedReport(neutralReport(), receivedAt: 20_000_000, processedAt: 31_000_000),
+                .delayedReport(heldLeftReport(), receivedAt: 24_000_000, processedAt: 32_000_000),
+                .delayedReport(neutralReport(), receivedAt: 30_500_000, processedAt: 33_000_000),
+                .delayedReport(heldLeftReport(), receivedAt: 31_500_000, processedAt: 34_000_000),
+                .report(neutralReport(), at: 35_000_000),
+            ])
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(output.actions, [
+                .key(space, isPressed: true),
+                .key(space, isPressed: false),
+            ])
+            XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 1)
+        }
+
+        // Only pre-enable reports drained after enable: zero actions and never arms.
+        do {
+            let clock = ManualUptimeClock()
+            let gate = OutputGate(enabled: false)
+            let output = RecordingOutput()
+            let events = EventRecorder()
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 10_000_000),
+                .perform {
+                    clock.set(30_000_000)
+                    gate.setEnabled(true)
+                },
+                .delayedReport(neutralReport(), receivedAt: 20_000_000, processedAt: 31_000_000),
+                .delayedReport(heldLeftReport(), receivedAt: 24_000_000, processedAt: 32_000_000),
+                .stop,
+            ])
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(output.actions, [])
+            XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 0)
+        }
+    }
+
+    func testWirelessLinkKeepalivesDoNotKeepStaleHoldAliveAndRequireFreshNeutral() throws {
+        let clock = ManualUptimeClock()
+        let output = RecordingOutput()
+        let events = EventRecorder()
+        let hid = ScriptedHID(clock: clock, steps: [
+            .report(neutralReport(), at: 0),
+            .report(heldLeftReport(), at: 4_000_000),
+            .report([0x46, 2], at: 900_000_000),
+            .wake(at: 1_003_999_999),
+            .wake(at: 1_004_000_000),
+            .report([0x46, 2], at: 1_800_000_000),
+            // State resumes still held: must not re-press before fresh neutral.
+            .report(heldLeftReport(), at: 1_900_000_000),
+            .report(neutralReport(), at: 1_950_000_000),
+            .report(heldLeftReport(), at: 1_960_000_000),
+            .report(neutralReport(), at: 1_970_000_000),
+            .stop,
+        ])
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+
+        _ = try run(
+            configuration: configuration,
+            hid: hid,
+            clock: clock,
+            output: output,
+            events: events
+        )
+
+        let space = try KeyCatalog.resolve("space")
+        XCTAssertEqual(output.actions, [
+            .key(space, isPressed: true),
+            .key(space, isPressed: false),
+            .key(space, isPressed: true),
+            .key(space, isPressed: false),
+        ])
+        XCTAssertEqual(events.lifecycleEvents.filter { $0 == .controllerConnected }.count, 1)
+        XCTAssertEqual(events.lifecycleEvents.filter {
+            if case .controllerLost = $0 { return true }
+            return false
+        }.count, 0)
+        XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 2)
+        XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputDisarmed }.count, 1)
+    }
+
+    func testWirelessLinkOnlyStreamReleasesHeldOutputBeforeStreamStop() throws {
+        let clock = ManualUptimeClock()
+        let timeline = TimelineRecorder()
+        let output = RecordingOutput { action in timeline.append(action.description) }
+        let hid = ScriptedHID(clock: clock, steps: [
+            .report(neutralReport(), at: 0),
+            .report(heldLeftReport(), at: 4_000_000),
+            .report([0x46, 2], at: 900_000_000),
+            .report([0x46, 2], at: 1_800_000_000),
+            .perform { timeline.append("before-stop") },
+            .stop,
+        ])
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+
+        _ = try run(
+            configuration: configuration,
+            hid: hid,
+            clock: clock,
+            output: output,
+            events: EventRecorder()
+        )
+
+        XCTAssertEqual(timeline.entries, [
+            "key space down",
+            "key space up",
+            "before-stop",
+        ])
+    }
+
+    #if canImport(CoreGraphics)
+    func testDisableDuringMousePointerLookupPreventsPostAndEmitsReleaseAck() throws {
+        // Mouse button press: disabling the gate while looking up the cursor location
+        // must prevent the mouse-down from posting and still emit the release ack.
+        do {
+            let clock = ManualUptimeClock()
+            let events = EventRecorder()
+            let gate = OutputGate(enabled: true)
+            let posts = Mutex<[CGEventRequest]>([])
+            let output = CGEventOutput(
+                currentMouseLocation: {
+                    if gate.isEnabled { gate.setEnabled(false) }
+                    return .zero
+                },
+                postEvent: { request in
+                    posts.withLock { $0.append(request) }
+                }
+            )
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(heldLeftReport(), at: 5_000_000),
+                .wake(at: 10_000_000),
+                .stop,
+            ])
+            var configuration = PaddrConfiguration.default
+            configuration.left.mode = .dpad
+            configuration.left.dpadKeys.up = "mouse-left"
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(posts.withLock { $0 }, [])
+            XCTAssertTrue(events.events.contains(.outputReleased(revision: 1)))
+        }
+
+        // Mouse movement: disabling during pointer lookup must also suppress the move event.
+        do {
+            let clock = ManualUptimeClock()
+            let events = EventRecorder()
+            let gate = OutputGate(enabled: true)
+            let posts = Mutex<[CGEventRequest]>([])
+            let lookupCount = Mutex(0)
+            let output = CGEventOutput(
+                currentMouseLocation: {
+                    lookupCount.withLock { $0 += 1 }
+                    if gate.isEnabled { gate.setEnabled(false) }
+                    return .zero
+                },
+                postEvent: { request in
+                    posts.withLock { $0.append(request) }
+                }
+            )
+            let hid = ScriptedHID(clock: clock, steps: [
+                .report(neutralReport(), at: 0),
+                .report(report(leftTouched: true, rightTouched: false, leftX: 0), at: 4_000_000),
+                .report(report(leftTouched: true, rightTouched: false, leftX: 8000), at: 8_000_000),
+                .wake(at: 12_000_000),
+                .stop,
+            ])
+            var configuration = PaddrConfiguration.default
+            configuration.left.mode = .mouse
+
+            _ = try run(
+                configuration: configuration,
+                outputGate: gate,
+                hid: hid,
+                clock: clock,
+                output: output,
+                events: events
+            )
+
+            XCTAssertEqual(lookupCount.withLock { $0 }, 1)
+            XCTAssertEqual(posts.withLock { $0 }, [])
+            XCTAssertTrue(events.events.contains(.outputReleased(revision: 1)))
+        }
+    }
+    #endif
+
+    func testDelayedStateReportCrossingWallClockDeadlineDisarmsInsteadOfEmitting() throws {
+        let clock = ManualUptimeClock()
+        let events = EventRecorder()
+        let output = RecordingOutput()
+        let hid = ScriptedHID(clock: clock, steps: [
+            .report(neutralReport(), at: 0),
+            .report([0x46, 2], at: 800_000_000),
+            .delayedReport(heldLeftReport(), receivedAt: 999_000_000, processedAt: 1_020_000_000),
+            .wake(at: 1_020_000_001),
+            .report(neutralReport(), at: 1_030_000_000),
+            .report(heldLeftReport(), at: 1_040_000_000),
+            .stop,
+        ])
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .dpad
+        configuration.left.dpadKeys.up = "space"
+
+        _ = try run(
+            configuration: configuration,
+            hid: hid,
+            clock: clock,
+            output: output,
+            events: events
+        )
+
+        let space = try KeyCatalog.resolve("space")
+        XCTAssertTrue(events.events.contains(.outputDisarmed))
+        // Controller remained connected via the 800 ms keepalive, so it was not lost,
+        // and only the post-neutral press at 1040 ms emitted a single space press/release.
+        XCTAssertFalse(events.events.contains { if case .controllerLost = $0 { true } else { false } })
+        XCTAssertEqual(output.actions, [
+            .key(space, isPressed: true),
+            .key(space, isPressed: false),
+        ])
+        XCTAssertEqual(events.lifecycleEvents.filter { $0 == .outputArmed }.count, 2)
+    }
+
+    func testSessionEventBufferPreservesReleaseAcknowledgementAcrossControllerReconnectOverflow() async {
+        let produced = Mutex(false)
+        let session = TrackpadSession { _, _, _, token, emit in
+            let summary = TrackpadRunSummary(reportCount: 1, actionCount: 0)
+            emit(.waitingForController("Fake receiver"))
+            emit(.controllerConnected)
+            emit(.outputArmed)
+            emit(.outputReleased(revision: 2))
+            emit(.controllerLost(summary))
+            emit(.controllerConnected)
+            for _ in 0 ..< 70 {
+                emit(.progress(summary))
+            }
+            produced.withLock { $0 = true }
+            while token.shouldContinue {
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            return TrackpadRunResult(summary: summary, termination: .stopped)
+        }
+
+        let stream = await session.start(configuration: .default)
+        while !produced.withLock({ $0 }) {
+            await Task.yield()
+        }
+        await session.stop()
+
+        var received: [TrackpadSessionEvent] = []
+        for await event in stream {
+            received.append(event)
+        }
+
+        XCTAssertTrue(
+            received.contains(.outputReleased(revision: 2)),
+            "Expected .outputReleased(revision: 2) to survive reconnect + buffer overflow; got \(received)"
+        )
+        XCTAssertTrue(received.contains(.controllerConnected))
+    }
+
     private func run(
         configuration: PaddrConfiguration = .default,
         observeOnly: Bool = false,
@@ -2302,6 +2913,42 @@ private final class FailingReleaseOutput: TrackpadOutputDispatching, Sendable {
         for action in actions where action.isReleaseForTesting {
             releaseStorage.withLock { $0.append(action) }
             throw PaddrError.output("Injected release failure.")
+        }
+    }
+}
+
+private final class RevokingFailingReleaseOutput: TrackpadOutputDispatching, Sendable {
+    private struct State: ~Copyable {
+        var remainingReleaseFailures: Int
+        var attempts: [TrackpadOutputAction] = []
+        var committed: [TrackpadOutputAction] = []
+    }
+
+    private let state: Mutex<State>
+    private let onCommitted: @Sendable (TrackpadOutputAction) -> Void
+
+    init(
+        failReleaseCount: Int,
+        onCommitted: @escaping @Sendable (TrackpadOutputAction) -> Void = { _ in }
+    ) {
+        state = Mutex(State(remainingReleaseFailures: failReleaseCount))
+        self.onCommitted = onCommitted
+    }
+
+    var attempts: [TrackpadOutputAction] { state.withLock { $0.attempts } }
+    var committed: [TrackpadOutputAction] { state.withLock { $0.committed } }
+
+    func dispatch(_ actions: [TrackpadOutputAction]) throws {
+        for action in actions {
+            try state.withLock { state in
+                state.attempts.append(action)
+                if action.isReleaseForTesting, state.remainingReleaseFailures > 0 {
+                    state.remainingReleaseFailures -= 1
+                    throw PaddrError.output("Injected release failure.")
+                }
+                state.committed.append(action)
+            }
+            onCommitted(action)
         }
     }
 }
