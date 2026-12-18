@@ -543,14 +543,93 @@ final class SensorTests: XCTestCase {
         XCTAssertEqual(mapper.status, .active)
     }
 
+    func testGyroActivationTouchedDuringCalibrationRequiresReleaseAndRetouch() {
+        let touchModes: [(GyroActivation, TritonGripState, Bool)] = [
+            (.rightGrip, .init(rightTouched: true), false),
+            (.leftGrip, .init(leftTouched: true), false),
+            (.eitherGrip, .init(leftTouched: true), false),
+            (.eitherPad, .init(), true),
+        ]
+        for (activation, heldGrips, padHeld) in touchModes {
+            var mapper = GyroMapper(configuration: .init(
+                enabled: true,
+                activation: activation,
+                holdingAngleDegrees: 0,
+                horizontalUsesTilt: false,
+                smoothing: 0,
+                noiseThreshold: 0
+            ))
+            mapper.beginCalibration(at: 0, motionAvailable: true)
+            // Released at start of calibration, then touched mid-calibration and held past completion.
+            for index in 0 ... 60 {
+                XCTAssertTrue(mapper.process(state(index: index), at: UInt64(index) * 4_000_000).isEmpty)
+            }
+            for index in 61 ... 130 {
+                let sampleState = state(index: index, grips: heldGrips, leftPadTouched: padHeld)
+                XCTAssertTrue(mapper.process(sampleState, at: UInt64(index) * 4_000_000).isEmpty)
+            }
+            XCTAssertEqual(mapper.status, .ready, "activation=\(activation)")
+            // Continuing to hold through motion must NOT aim until released and retouched.
+            for index in 131 ... 134 {
+                let moving = state(
+                    index: index,
+                    rate: SIMD3(0, 0, 1),
+                    grips: heldGrips,
+                    leftPadTouched: padHeld
+                )
+                XCTAssertTrue(
+                    mapper.process(moving, at: UInt64(index) * 4_000_000).isEmpty,
+                    "activation=\(activation)"
+                )
+            }
+            // Release, retouch (baseline), then move: aiming starts cleanly.
+            XCTAssertTrue(mapper.process(state(index: 135), at: 135 * 4_000_000).isEmpty)
+            XCTAssertTrue(mapper.process(
+                state(index: 136, grips: heldGrips, leftPadTouched: padHeld),
+                at: 136 * 4_000_000
+            ).isEmpty)
+            XCTAssertFalse(
+                mapper.process(
+                    state(index: 137, rate: SIMD3(0, 0, 1), grips: heldGrips, leftPadTouched: padHeld),
+                    at: 137 * 4_000_000
+                ).isEmpty,
+                "activation=\(activation)"
+            )
+        }
+
+        // Always activation still starts immediately after calibration without requiring release.
+        var alwaysMapper = GyroMapper(configuration: .init(
+            enabled: true,
+            activation: .always,
+            holdingAngleDegrees: 0,
+            horizontalUsesTilt: false,
+            smoothing: 0,
+            noiseThreshold: 0
+        ))
+        alwaysMapper.beginCalibration(at: 0, motionAvailable: true)
+        for index in 0 ... 130 {
+            _ = alwaysMapper.process(state(index: index, grips: .init(rightTouched: true)), at: UInt64(index) * 4_000_000)
+        }
+        XCTAssertEqual(alwaysMapper.status, .active)
+        XCTAssertFalse(alwaysMapper.process(
+            state(index: 131, rate: SIMD3(0, 0, 1), grips: .init(rightTouched: true)),
+            at: 131 * 4_000_000
+        ).isEmpty)
+    }
+
     private func sample(tick: TritonMotionTimestamp, at uptime: UInt64) -> TritonMotionSample {
         .init(angularVelocity: .zero, acceleration: SIMD3(0, 9.80665, 0), sensorTimestamp: tick, timestampNanoseconds: uptime)
     }
 
-    private func state(index: Int, rate: SIMD3<Double> = .zero, grips: TritonGripState = .init()) -> TritonControllerState {
+    private func state(
+        index: Int,
+        rate: SIMD3<Double> = .zero,
+        grips: TritonGripState = .init(),
+        leftPadTouched: Bool = false
+    ) -> TritonControllerState {
         let timestamp = UInt64(index) * 4_000_000
         return .init(pads: .init(
-            left: .init(isTouched: false, isClicked: false, x: 0, y: 0, pressure: 0, timestampNanoseconds: timestamp),
+            left: .init(isTouched: leftPadTouched, isClicked: false, x: 0, y: 0, pressure: 0, timestampNanoseconds: timestamp),
             right: .init(isTouched: false, isClicked: false, x: 0, y: 0, pressure: 0, timestampNanoseconds: timestamp)),
         rearButtons: .init(), grips: grips,
         motion: .init(angularVelocity: rate, acceleration: SIMD3(0, 9.80665, 0),

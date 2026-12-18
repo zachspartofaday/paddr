@@ -4712,6 +4712,164 @@ final class MenuModelTests: XCTestCase {
         await waitUntil(model: model) { model.isRunning && model.status == .active }
     }
 
+    func testQueuedSaveSuccessFollowedByFailureReconcilesWorkerOnceWhilePreservingDraftAndError() async {
+        let state = readyState(receiver: "Valve 0x28DE:0x1304")
+        state.loadedConfiguration.left.sensitivity = 1
+        let saveGate = BoundedTestGate()
+        state.saveGate = saveGate
+        state.saveFailuresByCall = [2: "Disk full on second save"]
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+        let initialStarts = await session.startedConfigurations.count
+
+        // Queue Save 1 (3.0, succeeds) and Save 2 (5.0, fails).
+        model.configuration.left.sensitivity = 3
+        model.saveAndApply()
+        model.configuration.left.sensitivity = 5
+        model.saveAndApply()
+
+        saveGate.signal()
+        saveGate.signal()
+
+        await waitUntil(model: model) {
+            state.saveCompletionCount == 2
+                && !model.hasPendingConfigurationPersistence
+                && model.savedConfiguration.left.sensitivity == 3
+        }
+        await waitUntil(model: model) {
+            await session.startedConfigurations.count == initialStarts + 1
+                && model.isRunning
+        }
+
+        let started = await session.startedConfigurations
+        XCTAssertEqual(started.count, initialStarts + 1)
+        XCTAssertEqual(started.last?.left.sensitivity, 3)
+        XCTAssertEqual(model.configuration.left.sensitivity, 5)
+        XCTAssertEqual(model.savedConfiguration.left.sensitivity, 3)
+        if case .failure(.configurationSave) = model.status {
+            // Preserves the failed save error.
+        } else {
+            XCTFail("Expected configurationSave failure, got \(model.status)")
+        }
+
+        // Reverting discards the failed draft 5.0 and restores Active with the 3.0 worker.
+        XCTAssertTrue(model.revertToSaved())
+        XCTAssertEqual(model.configuration.left.sensitivity, 3)
+        XCTAssertFalse(model.hasUnsavedChanges)
+        XCTAssertEqual(model.status, .active)
+        let finalStarted = await session.startedConfigurations
+        XCTAssertEqual(finalStarted.last?.left.sensitivity, 3)
+    }
+
+    func testSingleFailedSaveDoesNotRestartMatchingWorkerAndFailureThenSuccessAppliesOnce() async {
+        let state = readyState(receiver: "Valve 0x28DE:0x1304")
+        state.loadedConfiguration.left.sensitivity = 1
+        state.saveFailuresByCall = [1: "Transient error", 2: "Transient error"]
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+        let initialStarts = await session.startedConfigurations.count
+
+        // Single failed save when worker already matches disk must not restart worker.
+        model.configuration.left.sensitivity = 4
+        model.saveAndApply()
+        await waitUntil(model: model) {
+            state.saveCompletionCount == 1 && !model.hasPendingConfigurationPersistence
+        }
+        let afterSingleFailStarts = await session.startedConfigurations.count
+        XCTAssertEqual(afterSingleFailStarts, initialStarts)
+
+        // Queued failure (call 2) followed by success (call 3) restarts worker once with 6.0.
+        let saveGate = BoundedTestGate()
+        state.saveGate = saveGate
+        model.configuration.left.sensitivity = 5
+        model.saveAndApply()
+        model.configuration.left.sensitivity = 6
+        model.saveAndApply()
+        saveGate.signal()
+        saveGate.signal()
+
+        await waitUntil(model: model) {
+            state.saveCompletionCount == 3
+                && !model.hasPendingConfigurationPersistence
+                && model.status == .active
+        }
+        let finalStarted = await session.startedConfigurations
+        XCTAssertEqual(finalStarted.count, initialStarts + 1)
+        XCTAssertEqual(finalStarted.last?.left.sensitivity, 6)
+    }
+
+    func testQueuedSaveReconciliationStopsOutputAndSurfacesErrorWhenAccessibilityWasRevoked() async {
+        let state = readyState(receiver: "Valve 0x28DE:0x1304")
+        state.loadedConfiguration.left.sensitivity = 1
+        let saveGate = BoundedTestGate()
+        state.saveGate = saveGate
+        state.saveFailuresByCall = [2: "Disk full"]
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+
+        model.configuration.left.sensitivity = 3
+        model.saveAndApply()
+        model.configuration.left.sensitivity = 5
+        model.saveAndApply()
+
+        state.accessibilityGranted = false
+        saveGate.signal()
+        saveGate.signal()
+
+        await waitUntil(model: model) {
+            !model.isEnabled && model.status == .failure(.accessibilityRequired)
+        }
+        XCTAssertEqual(model.configuration.left.sensitivity, 5)
+        XCTAssertEqual(model.savedConfiguration.left.sensitivity, 3)
+    }
+
+    func testMenuBarPresentationAgreesWithWindowReleasingStatusDuringSaveAndApplyTeardown() async {
+        let state = readyState(receiver: "Valve 0x28DE:0x1304")
+        state.loadedConfiguration.left.sensitivity = 1
+        let session = GatedSession(blockedStops: [1])
+        let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.armOutput()
+        await waitUntil(model: model) { model.status == .active }
+
+        model.configuration.left.sensitivity = 2
+        model.saveAndApply()
+        await session.waitForStop(1)
+
+        model.isEnabled = false
+
+        XCTAssertEqual(model.readiness.output, .releasing)
+        XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Releasing")
+        XCTAssertEqual(model.menuBarPresentation.symbolName, "arrow.down.circle.fill")
+        XCTAssertTrue(model.menuBarPresentation.accessibilityLabel.contains("Output: Releasing"))
+        // Preserves the intentional ability to turn output back on while teardown finishes.
+        XCTAssertTrue(model.canToggleOutput)
+
+        await session.releaseStop(1)
+        await waitUntil(model: model) { model.readiness.output == .idle }
+        XCTAssertEqual(model.menuBarPresentation.outputSummary, "Output: Off")
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,

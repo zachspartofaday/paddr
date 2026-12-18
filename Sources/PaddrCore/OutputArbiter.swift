@@ -42,61 +42,96 @@ public struct OutputArbiter: Sendable {
         _ actions: [TrackpadOutputAction],
         from source: OutputSource
     ) -> [TrackpadOutputAction] {
-        var emitted: [TrackpadOutputAction] = []
-        var index = actions.startIndex
-        while index < actions.endIndex {
-            let action = actions[index]
-            let nextIndex = actions.index(after: index)
-            if let release = transition(for: action), !release.isPressed,
-               nextIndex < actions.endIndex,
-               let press = transition(for: actions[nextIndex]),
-               press.isPressed,
-               press.output == release.output,
-               owners[release.output, default: []].contains(source) {
-                index = actions.index(after: nextIndex)
-                continue
-            }
-            if let press = transition(for: action), press.isPressed,
-               nextIndex < actions.endIndex,
-               let release = transition(for: actions[nextIndex]),
-               !release.isPressed,
-               release.output == press.output {
-                if owners[press.output, default: []].isEmpty {
-                    emitted.append(action)
-                    emitted.append(actions[nextIndex])
+        processFrame([(source, actions)])
+    }
+
+    /// Resolves one controller report as a single atomic ownership update across every
+    /// input source. Shared bindings handed off between controls in the same frame stay
+    /// continuously held regardless of source order, while distinct releases still precede
+    /// distinct presses and real taps/motion remain intact.
+    public mutating func processFrame(
+        _ sourceActions: [(OutputSource, [TrackpadOutputAction])]
+    ) -> [TrackpadOutputAction] {
+        let initiallyHeld = Set(owners.keys)
+        var releaseOrder: [HeldOutput] = []
+        var releaseActions: [HeldOutput: TrackpadOutputAction] = [:]
+        var pressOrder: [HeldOutput] = []
+        var pressActions: [HeldOutput: TrackpadOutputAction] = [:]
+        var taps: [(output: HeldOutput, down: TrackpadOutputAction, up: TrackpadOutputAction)] = []
+        var continuousActions: [TrackpadOutputAction] = []
+
+        for (source, actions) in sourceActions {
+            var index = actions.startIndex
+            while index < actions.endIndex {
+                let action = actions[index]
+                let nextIndex = actions.index(after: index)
+                if let release = transition(for: action), !release.isPressed,
+                   nextIndex < actions.endIndex,
+                   let press = transition(for: actions[nextIndex]),
+                   press.isPressed,
+                   press.output == release.output,
+                   owners[release.output, default: []].contains(source) {
+                    index = actions.index(after: nextIndex)
+                    continue
                 }
-                index = actions.index(after: nextIndex)
-                continue
-            }
+                if let press = transition(for: action), press.isPressed,
+                   nextIndex < actions.endIndex,
+                   let release = transition(for: actions[nextIndex]),
+                   !release.isPressed,
+                   release.output == press.output {
+                    taps.append((press.output, action, actions[nextIndex]))
+                    index = actions.index(after: nextIndex)
+                    continue
+                }
 
-            guard let transition = transition(for: action) else {
-                emitted.append(action)
-                index = nextIndex
-                continue
-            }
-
-            var currentOwners = owners[transition.output, default: []]
-            if transition.isPressed {
-                guard currentOwners.insert(source).inserted else {
+                guard let transition = transition(for: action) else {
+                    continuousActions.append(action)
                     index = nextIndex
                     continue
                 }
-                owners[transition.output] = currentOwners
-                if currentOwners.count == 1 { emitted.append(action) }
-            } else {
-                guard currentOwners.remove(source) != nil else {
-                    index = nextIndex
-                    continue
-                }
-                if currentOwners.isEmpty {
-                    owners.removeValue(forKey: transition.output)
-                    emitted.append(action)
+
+                var currentOwners = owners[transition.output, default: []]
+                if transition.isPressed {
+                    if currentOwners.insert(source).inserted {
+                        owners[transition.output] = currentOwners
+                        if pressActions[transition.output] == nil {
+                            pressOrder.append(transition.output)
+                            pressActions[transition.output] = action
+                        }
+                    }
                 } else {
-                    owners[transition.output] = currentOwners
+                    if currentOwners.remove(source) != nil {
+                        if currentOwners.isEmpty {
+                            owners.removeValue(forKey: transition.output)
+                        } else {
+                            owners[transition.output] = currentOwners
+                        }
+                        if releaseActions[transition.output] == nil {
+                            releaseOrder.append(transition.output)
+                            releaseActions[transition.output] = action
+                        }
+                    }
                 }
+                index = nextIndex
             }
-            index = nextIndex
         }
+
+        var emitted: [TrackpadOutputAction] = []
+        for output in releaseOrder where initiallyHeld.contains(output) && owners[output] == nil {
+            if let action = releaseActions[output] {
+                emitted.append(action)
+            }
+        }
+        for output in pressOrder where !initiallyHeld.contains(output) && owners[output] != nil {
+            if let action = pressActions[output] {
+                emitted.append(action)
+            }
+        }
+        for tap in taps where !initiallyHeld.contains(tap.output) && owners[tap.output] == nil {
+            emitted.append(tap.down)
+            emitted.append(tap.up)
+        }
+        emitted.append(contentsOf: continuousActions)
         return emitted
     }
 

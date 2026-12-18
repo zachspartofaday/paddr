@@ -17,22 +17,16 @@ public struct MenuBarPresentation: Equatable, Sendable {
     public let tintRole: MenuBarTintRole
 
     public init(
-        isEnabled: Bool,
-        isRunning: Bool,
-        isReleasingOutput: Bool,
+        output: PaddrOutputReadiness,
         controllerConnected: Bool,
         puckConnected: Bool,
         profileName: String
     ) {
-        let outputValue: String
-        if isRunning {
-            outputValue = String(localized: "Active")
-        } else if isReleasingOutput {
-            outputValue = String(localized: "Releasing")
-        } else if isEnabled {
-            outputValue = String(localized: "Waiting")
-        } else {
-            outputValue = String(localized: "Off")
+        let outputValue: String = switch output {
+        case .active: String(localized: "Active")
+        case .releasing: String(localized: "Releasing")
+        case .waiting: String(localized: "Waiting")
+        case .idle: String(localized: "Off")
         }
 
         let controllerValue = controllerConnected
@@ -62,22 +56,45 @@ public struct MenuBarPresentation: Equatable, Sendable {
             localized: "Paddr. \(outputSummary). \(controllerSummary). \(puckSummary). \(profileSummary).",
             comment: "Menu-bar status item summary in output, controller, puck, profile order"
         )
-        if isReleasingOutput {
-            symbolName = "arrow.down.circle.fill"
-        } else if isRunning {
-            symbolName = "hand.point.up.left.fill"
-        } else if isEnabled {
-            symbolName = "hourglass.circle.fill"
-        } else {
-            symbolName = "hand.point.up.left"
+        symbolName = switch output {
+        case .releasing: "arrow.down.circle.fill"
+        case .active: "hand.point.up.left.fill"
+        case .waiting: "hourglass.circle.fill"
+        case .idle: "hand.point.up.left"
         }
+        let isEnabled = output == .active || output == .waiting
         usesTemplateImage = !isEnabled
         tintRole = if !isEnabled {
             .none
-        } else if controllerConnected && isRunning {
+        } else if controllerConnected && output == .active {
             .active
         } else {
             .warning
         }
+    }
+
+    public init(
+        isEnabled: Bool,
+        isRunning: Bool,
+        isReleasingOutput: Bool,
+        controllerConnected: Bool,
+        puckConnected: Bool,
+        profileName: String
+    ) {
+        let output: PaddrOutputReadiness = if isRunning {
+            .active
+        } else if isReleasingOutput {
+            .releasing
+        } else if isEnabled {
+            .waiting
+        } else {
+            .idle
+        }
+        self.init(
+            output: output,
+            controllerConnected: controllerConnected,
+            puckConnected: puckConnected,
+            profileName: profileName
+        )
     }
 }

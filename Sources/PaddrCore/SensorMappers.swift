@@ -170,18 +170,23 @@ struct GyroMapper: Sendable {
             lastAcceptedUptime = sample.timestampNanoseconds
         }
 
-        if !activation { activationReleased = true }
         if bias == nil {
             guard canMeasureCalibration else {
                 status = .calibrationNeeded
                 return []
             }
             bias = calibration.process(sample, seconds: interval)
-            if bias != nil { calibrationRequested = false }
+            if bias != nil {
+                calibrationRequested = false
+                // If the activation contact is already held when calibration completes,
+                // require a release and fresh touch before aiming begins.
+                activationReleased = !activation
+            }
             status = bias == nil ? .calibrating : .ready
             wasActive = false
             return []
         }
+        if !activation { activationReleased = true }
         guard activation, activationReleased || configuration.activation == .always else {
             wasActive = false
             filteredRate = .zero

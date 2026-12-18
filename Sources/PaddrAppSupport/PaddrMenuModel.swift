@@ -297,6 +297,18 @@ public final class PaddrMenuModel {
         )
     }
 
+    /// Single resolved presentation shared by the menu bar icon, status menu,
+    /// and accessibility description so every surface agrees with window readiness.
+    public var menuBarPresentation: MenuBarPresentation {
+        let resolved = readiness
+        return MenuBarPresentation(
+            output: resolved.output,
+            controllerConnected: resolved.controller == .connected,
+            puckConnected: resolved.puck == .connected,
+            profileName: activeProfile.name
+        )
+    }
+
     public init(dependencies: MenuDependencies = .live) {
         self.dependencies = dependencies
         configuration = .default
@@ -646,7 +658,9 @@ public final class PaddrMenuModel {
             }
             if isEnabled,
                configurationEpoch == operation,
-               lifecycleEpoch == initiatingLifecycleEpoch {
+               lifecycleEpoch == initiatingLifecycleEpoch
+               || (lifecycleStatusGeneration == nil && sessionID != nil && sessionConfiguration != savedConfiguration) {
+                clearConfigurationTask(operation: operation)
                 startLifecycle(
                     commitDraft: false,
                     statusGeneration: statusGenerationForLifecycleReplacement(
@@ -654,12 +668,31 @@ public final class PaddrMenuModel {
                         replacingSession: initiatingSessionID
                     )
                 )
+                statusDidChange?()
+                return
             }
         } catch {
             recordConfigurationDidNotCommit(operation: operation)
             guard terminationState == .idle else { return }
+            let statusGenerationBeforeFailure = currentStatusGeneration
             withStatusPublicationGeneration(initiatingStatusGeneration) {
                 publishStatus(.failure(.configurationSave(diagnostic: String(describing: error))))
+            }
+            if isEnabled,
+               configurationEpoch == operation,
+               lifecycleStatusGeneration == nil,
+               sessionID != nil,
+               sessionConfiguration != savedConfiguration {
+                // An earlier save in this queue committed a newer configuration to disk.
+                // Reconcile the running worker with that last committed configuration once
+                // while keeping the failed draft and its save error visible.
+                clearConfigurationTask(operation: operation)
+                startLifecycle(
+                    commitDraft: false,
+                    statusGeneration: statusGenerationBeforeFailure
+                )
+                statusDidChange?()
+                return
             }
         }
         clearConfigurationTask(operation: operation)
@@ -1409,7 +1442,10 @@ public final class PaddrMenuModel {
         statusGeneration: UInt64
     ) {
         guard lifecycleEpoch == operation else { return }
-        withStatusPublicationGeneration(statusGeneration) {
+        withStatusPublicationGeneration(
+            statusGeneration,
+            allowsAuthoritativePublication: true
+        ) {
             isRunning = false
             if isEnabled { isEnabled = false }
             publishStatus(.failure(failure))
