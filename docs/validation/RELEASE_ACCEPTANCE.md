@@ -62,6 +62,12 @@ live.
   process while holding an unsaved draft, click **Save & Apply**, confirm
   **Export Draft…** saves a valid JSON copy via `NSSavePanel`, and confirm
   **Reload Profiles…** prompts before replacing the draft.
+- **Live Mapping Lab:** With **Enable output** turned off, click **Try Draft…**
+  (`⇧⌘T`), touch both pads, rear buttons, and grips, and tilt/turn for gyro.
+  Confirm live touch positions, highlighted zones, simulated cursor/scroll, and
+  action feed match your unsaved draft without posting events to macOS, update
+  immediately as you edit controls, and close automatically when **Enable
+  output** is turned on.
 - **Assistive technologies (#82):** Walk the toolbar, setup checklist, pad mode
   pickers, zone map, rear buttons, grips, gyro calibration prompt, and bottom
   status bar with **VoiceOver**, **Full Keyboard Access**, **Increase

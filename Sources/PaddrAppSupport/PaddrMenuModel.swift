@@ -49,6 +49,9 @@ public final class PaddrMenuModel {
             preservingCurrentOperationalStatusAuthority {
                 advanceStatusGeneration()
             }
+            if mappingLab.isActive {
+                mappingLab.updateDraft(configuration)
+            }
         }
     }
 
@@ -70,6 +73,9 @@ public final class PaddrMenuModel {
                 isRejectingEnabledChange = false
                 return
             }
+            if isEnabled {
+                mappingLab.close()
+            }
             if statusPublicationGeneration == nil { advanceStatusGeneration() }
             beginEnabledTransition(statusGeneration: currentStatusGeneration)
             statusDidChange?()
@@ -79,11 +85,22 @@ public final class PaddrMenuModel {
     public private(set) var isRunning = false
     public private(set) var isReleasingOutput = false
     public private(set) var receiverDescription: String?
-    public private(set) var controllerConnected = false
+    public private(set) var controllerConnected = false {
+        didSet {
+            mappingLab.setControllerConnected(controllerConnected)
+        }
+    }
+
+    public let mappingLab: MappingLabController
     public private(set) var batteryStatus: ControllerBatteryStatus?
     public private(set) var sensorStatus: ControllerSensorStatus?
     public private(set) var accessibilityTrusted = false
-    public private(set) var inputMonitoringGranted = false
+    public private(set) var inputMonitoringGranted = false {
+        didSet {
+            mappingLab.setInputMonitoringGranted(inputMonitoringGranted)
+        }
+    }
+
     public private(set) var status: MenuStatus = .off
     public private(set) var reportCount = 0
     public private(set) var actionCount = 0
@@ -235,6 +252,36 @@ public final class PaddrMenuModel {
             && (isEnabled || !isReleasingOutput)
     }
 
+    /// Live Mapping Lab is available whenever Paddr is initialized and live macOS
+    /// output is fully idle (not enabled and not releasing held inputs).
+    public var canOpenMappingLab: Bool {
+        terminationState == .idle
+            && !terminationDecisionInProgress
+            && isInitialized
+            && !isEnabled
+            && !isReleasingOutput
+            && !isStoppingReplacedSession
+            && !hasUnreleasedOutputFailure
+    }
+
+    /// Opens Live Mapping Lab against the current draft without enabling output or
+    /// saving profiles.
+    @discardableResult
+    public func openMappingLab() -> Bool {
+        guard canOpenMappingLab else { return false }
+        mappingLab.open(
+            draft: configuration,
+            controllerConnected: controllerConnected,
+            inputMonitoringGranted: inputMonitoringGranted
+        )
+        return true
+    }
+
+    /// Closes Live Mapping Lab and detaches its passive report observer.
+    public func closeMappingLab() {
+        mappingLab.close()
+    }
+
     /// Calibration is an in-place runtime request; it neither saves the profile nor
     /// replaces the session, so existing held outputs keep their owners.
     public var canRecalibrateGyro: Bool {
@@ -343,6 +390,7 @@ public final class PaddrMenuModel {
 
     public init(dependencies: MenuDependencies = .live) {
         self.dependencies = dependencies
+        mappingLab = MappingLabController(reportTap: dependencies.liveReportTap)
         configuration = .default
         savedConfiguration = .default
         let initialDraftRevision = draftRevision
@@ -358,6 +406,7 @@ public final class PaddrMenuModel {
     }
 
     isolated deinit {
+        mappingLab.close()
         // The lifecycle owns the session stream, so cancel it before the tasks that can
         // schedule or replace lifecycle work. Deinitialization is intentionally synchronous:
         // normal application termination remains the await-and-drain path.
@@ -1355,6 +1404,7 @@ public final class PaddrMenuModel {
         priorPermissionTask?.cancel()
 
         let releaseRevision = outputGate.setEnabled(false)
+        mappingLab.close()
         isRejectingEnabledChange = true
         isEnabled = false
         isRejectingEnabledChange = false
@@ -2095,6 +2145,9 @@ public final class PaddrMenuModel {
         isPublishingConfiguration = true
         defer { isPublishingConfiguration = false }
         self.configuration = configuration
+        if mappingLab.isActive {
+            mappingLab.updateDraft(configuration)
+        }
     }
 
     private func publishProfileDocument(_ document: ConfigurationProfileDocument) {

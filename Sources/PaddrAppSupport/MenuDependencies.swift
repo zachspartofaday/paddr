@@ -5,6 +5,7 @@ import PaddrCore
 public struct MenuDependencies: Sendable {
     public var session: any TrackpadSessionControlling
     public var sharedProfileStoreURL: URL
+    public var liveReportTap: LiveControllerReportTap?
     private let background: BackgroundMenuDependencies
     public var accessibilityTrusted: @Sendable (_ prompt: Bool) -> Bool
     public var inputMonitoringAccess: @Sendable (_ requestIfUndetermined: Bool) -> InputMonitoringAccess
@@ -18,6 +19,7 @@ public struct MenuDependencies: Sendable {
         saveProfiles: @escaping @Sendable (ConfigurationProfileDocument) throws -> Void,
         exportProfiles: (@Sendable (ConfigurationProfileDocument, URL) throws -> Void)? = nil,
         sharedProfileStoreURL: URL = ConfigurationStore.defaultURL,
+        liveReportTap: LiveControllerReportTap? = nil,
         probeReceiver: @escaping @Sendable () -> String?,
         accessibilityTrusted: @escaping @Sendable (_ prompt: Bool) -> Bool,
         inputMonitoringAccess: (@Sendable (_ requestIfUndetermined: Bool) -> InputMonitoringAccess)? = nil,
@@ -27,6 +29,7 @@ public struct MenuDependencies: Sendable {
     ) {
         self.session = session
         self.sharedProfileStoreURL = sharedProfileStoreURL
+        self.liveReportTap = liveReportTap
         let storeURL = sharedProfileStoreURL
         background = BackgroundMenuDependencies(
             loadProfiles: loadProfiles,
@@ -62,10 +65,12 @@ public struct MenuDependencies: Sendable {
 
     public static var live: MenuDependencies {
         let liveProfileStore = ConfigurationProfileStoreClient()
+        let reportTap = LiveControllerReportTap()
         return MenuDependencies(
-            session: TrackpadSession(),
+            session: TrackpadSession(reportTap: reportTap),
             loadProfiles: { try liveProfileStore.load() },
             saveProfiles: { try liveProfileStore.save($0) },
+            liveReportTap: reportTap,
             probeReceiver: { TritonHIDDevice.probe()?.description },
             accessibilityTrusted: Permissions.accessibilityTrusted,
             inputMonitoringAccess: Permissions.inputMonitoringAccess,

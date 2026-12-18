@@ -1,153 +1,36 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%arg\n\n%arg": {
+      "comment": "Current gyro instruction followed by its general help text.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$arg\n\n%2$arg"
+          }
+        }
+      }
+    },
+    "%arg Turning on saves your pending changes.": {
+      "comment": "Accessible output-switch help; the argument is the current disabled reason, followed by the pending-save effect."
+    },
     "%arg pt": {
       "comment": "Tap-stabilization tolerance value; the argument is a distance in points."
+    },
+    "%arg pt/°": {
+      "comment": "Gyro sensitivity in cursor points per degree of controller rotation."
+    },
+    "%arg °/s": {
+      "comment": "Gyro noise threshold in degrees per second."
     },
     "%arg: %arg": {
       "comment": "Status-pill help text; the arguments are the status title and its current value."
     },
-    "Left trackpad behavior": {
-      "comment": "Accessible name for the left pad's single-selection mode group."
+    "%arg°": {
+      "comment": "Controller holding angle: 0 degrees is flat; 90 degrees is upright."
     },
-    "Right trackpad behavior": {
-      "comment": "Accessible name for the right pad's single-selection mode group."
-    },
-    "Allow Accessibility": {
-      "comment": "Readiness action requesting Accessibility permission."
-    },
-    "Allow Input Monitoring": {
-      "comment": "Readiness action requesting Input Monitoring permission."
-    },
-    "An unexpected error occurred. Reopen Paddr, then try again.": {
-      "comment": "Unexpected-error recovery instruction."
-    },
-    "Changes to “%arg” will be lost if you quit without saving.": {
-      "comment": "Unsaved-quit warning; the argument is the active profile name."
-    },
-    "Controller: %arg": {
-      "comment": "Status-menu summary for controller connection."
-    },
-    "Connect the controller through the puck": {
-      "comment": "Readiness action shown when the puck is present but the controller is not."
-    },
-    "Connect the puck, then refresh": {
-      "comment": "Readiness action shown when the puck is missing and nothing is polling for it."
-    },
-    "Enable or disable mapped output": {
-      "comment": "Help text for the Mapped output switch in the bottom status bar."
-    },
-    "Enable Mapped output": {
-      "comment": "Readiness action shown when setup is ready and output is off."
-    },
-    "Enable Paddr in Accessibility, then turn Mapped output on again.": {
-      "comment": "Recovery instruction after output is blocked by Accessibility permission."
-    },
-    "Keeps the cursor fixed during a tap. Moving beyond the tolerance cancels the tap and resumes pointer tracking.": {
-      "comment": "Help text for pointer-mode tap stabilization."
-    },
-    "Open Source Notices": {
-      "comment": "Accessibility description for the open-source notices command."
-    },
-    "Open Source Notices…": {
-      "comment": "Menu command that opens the licenses bundled with Paddr."
-    },
-    "Open Accessibility Settings": {
-      "comment": "Accessibility name for the action that opens Accessibility privacy settings."
-    },
-    "Open Input Monitoring Settings": {
-      "comment": "Accessibility name for the action that opens Input Monitoring privacy settings."
-    },
-    "Output: %arg": {
-      "comment": "Status-menu summary for mapped output."
-    },
-    "Pointer smoothing": {
-      "comment": "Per-trackpad control for adaptive pointer smoothing."
-    },
-    "Pointer Smoothing Strength": {
-      "comment": "Accessibility name for the pointer-smoothing strength slider."
-    },
-    "Paddr repaired the saved profile selection. Review the profiles, then choose Save & Apply.": {
-      "comment": "Recovery instruction after Paddr repairs a saved profile selection."
-    },
-    "Profile change couldn’t be completed. Review the profile details, then try again.": {
-      "comment": "Recovery instruction after invalid profile-management input."
-    },
-    "Profile change couldn’t be saved. Make the change again. If it still fails, reopen Paddr.": {
-      "comment": "Recovery instruction after a profile-management save failure."
-    },
-    "Profile Actions": {
-      "comment": "Visible menu label for actions that manage an editable profile."
-    },
-    "Quit Without Saving": {
-      "comment": "Destructive unsaved-quit alert action."
-    },
-    "Request Accessibility": {
-      "comment": "Accessibility name for the action that requests Accessibility permission."
-    },
-    "Request Input Monitoring": {
-      "comment": "Accessibility name for the action that requests Input Monitoring permission."
-    },
-    "Save & Quit": {
-      "comment": "Default unsaved-quit alert action."
-    },
-    "Save changes before quitting?": {
-      "comment": "Title of the unsaved-quit alert."
-    },
-    "Saved settings couldn’t be loaded. Repair or move the existing configuration file in ~/.config/Paddr, ~/.config/PuckPads, ~/.config/TracksBack, or ~/.config/TrackIsBack, then reopen Paddr.": {
-      "comment": "Recovery instruction for unreadable current or legacy saved settings."
-    },
-    "Settings couldn’t be saved. Your edits are still available. Try saving again.": {
-      "comment": "Recovery instruction after a configuration save failure."
-    },
-    "Paddr. %arg. %arg. %arg. %arg.": {
-      "comment": "Menu-bar status item summary in output, controller, puck, profile order."
-    },
-    "Preparing Paddr": {
-      "comment": "Readiness state shown while the model initializes."
-    },
-    "Profile: %arg": {
-      "comment": "Status-menu summary for the active profile; the argument is its user-visible name."
-    },
-    "Release both trackpads and any assigned rear buttons": {
-      "comment": "Readiness action shown while output waits for neutral trackpads."
-    },
-    "Smooths slow pointer jitter while preserving fast movement. The slider controls smoothing strength.": {
-      "comment": "Help text for adaptive pointer smoothing."
-    },
-    "Tap stabilization": {
-      "comment": "Per-trackpad control that keeps the cursor steady during a touch tap."
-    },
-    "Tap Stabilization Tolerance": {
-      "comment": "Accessibility name for the tap-stabilization tolerance slider."
-    },
-    "Paddr couldn’t finish releasing mapped input. Quit Paddr again to retry cleanup.": {
-      "comment": "Recovery instruction after application termination cannot release mapped input."
-    },
-    "Some settings are invalid. Review the values, then choose Save & Apply again.": {
-      "comment": "Recovery instruction for invalid settings."
-    },
-    "Mapped output stopped because of an error. Check the puck and controller, then turn Mapped output on again.": {
-      "comment": "Recovery instruction after a trackpad-output failure."
-    },
-    "Mapped output is unavailable until mapped keys and mouse buttons finish releasing.": {
-      "comment": "Disabled reason for the output switch during release."
-    },
-    "Mapped output is unavailable while Paddr prepares the current profile.": {
-      "comment": "Disabled reason for the output switch during initialization."
-    },
-    "Mapped output is unavailable while the profile operation finishes.": {
-      "comment": "Disabled reason for the output switch during a profile operation."
-    },
-    "Puck: %arg": {
-      "comment": "Status-menu summary for the puck"
-    },
-    "Wait for mapped input to release": {
-      "comment": "Readiness action shown while mapped output is being released."
-    },
-    "Wait for the profile operation to finish": {
-      "comment": "Readiness action shown while a profile write temporarily disables output controls."
-    },
+    "0° flat": {},
     "3 × 3 grid": {
       "localizations": {
         "en": {
@@ -158,6 +41,7 @@
         }
       }
     },
+    "90° upright": {},
     "About Paddr": {
       "localizations": {
         "en": {
@@ -168,6 +52,18 @@
         }
       }
     },
+    "About grip touch": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "About gyro aiming": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "About pointer tuning": {
+      "comment": "Accessibility name of the information button beside the Pointer tuning heading."
+    },
+    "Acceleration %arg": {},
     "Access": {
       "comment": "Short heading for the combined system-permission status.",
       "localizations": {
@@ -178,6 +74,10 @@
           }
         }
       }
+    },
+    "Access is ready.": {
+      "comment": "Floating status bar and window layout controls.",
+      "extractionState": "manual"
     },
     "Accessibility": {
       "localizations": {
@@ -208,6 +108,13 @@
           }
         }
       }
+    },
+    "Accessibility access needed": {
+      "comment": "Persistent setup banner when Accessibility has not been granted."
+    },
+    "Accessibility is needed to send your mapped actions. You can keep editing.": {
+      "comment": "Floating status bar and window layout controls.",
+      "extractionState": "manual"
     },
     "Accessibility is required before Paddr can emit mapped input.": {
       "localizations": {
@@ -252,6 +159,14 @@
         }
       }
     },
+    "Activate while": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Activation": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
     "Active": {
       "comment": "Short status value indicating that mapped output is active.",
       "localizations": {
@@ -263,6 +178,30 @@
         }
       }
     },
+    "Adjusts left and right aiming without changing up and down aiming. Defaults to 2.5×.": {
+      "comment": "Independent horizontal gyro gain; does not change the vertical or base sensitivity.",
+      "extractionState": "manual"
+    },
+    "Aiming": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Allow Accessibility": {
+      "comment": "Readiness action requesting Accessibility permission."
+    },
+    "Allow Input Monitoring": {
+      "comment": "Readiness action requesting Input Monitoring permission."
+    },
+    "Allow Paddr to read your controller and send your mapped actions. You can edit profiles before granting access.": {},
+    "Allow access": {},
+    "Allow access to use your mappings": {
+      "comment": "Floating status bar and window layout controls.",
+      "extractionState": "manual"
+    },
+    "Always": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
     "An unexpected error occurred.": {
       "localizations": {
         "en": {
@@ -273,15 +212,8 @@
         }
       }
     },
-    "Zone layout": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zone layout"
-          }
-        }
-      }
+    "An unexpected error occurred. Reopen Paddr, then try again.": {
+      "comment": "Unexpected-error recovery instruction."
     },
     "Area map": {
       "comment": "Heading above the visual map of trackpad button zones.",
@@ -315,6 +247,7 @@
         }
       }
     },
+    "Battery %arg": {},
     "Battery level: %arg": {
       "comment": "Disabled status-menu detail; the argument is a compact battery percentage."
     },
@@ -379,6 +312,40 @@
         }
       }
     },
+    "Calibrate": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
+    "Calibrate Again": {},
+    "Calibrate Gyro": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
+    "Calibrate Lab Gyro": {},
+    "Calibrated, Ready": {
+      "comment": "Gyro calibration completed and aiming is ready for activation.",
+      "extractionState": "manual"
+    },
+    "Calibrated. Waiting for gyro activation.": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Calibrating. Keep the controller still.": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Calibrating—hold still": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Calibration is in progress. Keep the controller still.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Calibration needed": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
     "Cancel": {},
     "Center": {
       "localizations": {
@@ -410,6 +377,10 @@
           }
         }
       }
+    },
+    "Center tap zone": {},
+    "Changes to “%arg” will be lost if you quit without saving.": {
+      "comment": "Unsaved-quit warning; the argument is the active profile name."
     },
     "Charge state: %arg": {
       "comment": "Disabled status-menu detail; the argument is the controller charge state."
@@ -447,6 +418,10 @@
         }
       }
     },
+    "Choose Save & Apply to enable gyro calibration.": {
+      "comment": "Gyro settings are enabled only in the unsaved profile draft.",
+      "extractionState": "manual"
+    },
     "Choose how the trackpad is divided into zones.": {
       "localizations": {
         "en": {
@@ -477,6 +452,7 @@
         }
       }
     },
+    "Clicked": {},
     "Close": {
       "localizations": {
         "en": {
@@ -529,6 +505,35 @@
         }
       }
     },
+    "Connect the controller and wait for fresh motion data before calibrating.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Connect the controller and wait for fresh motion data.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Connect the controller through the puck": {
+      "comment": "Readiness action shown when the puck is present but the controller is not."
+    },
+    "Connect the controller, enable output, then choose Calibrate.": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
+    "Connect the controller, enable output, then hold still.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Connect the puck": {
+      "comment": "Status guidance shown while the puck is missing and Paddr is already looking for it."
+    },
+    "Connect the puck, then refresh": {
+      "comment": "Readiness action shown when the puck is missing and nothing is polling for it."
+    },
+    "Connect your controller": {
+      "comment": "Setup checklist step title."
+    },
+    "Connect your controller through its puck to test live input.": {},
     "Connected": {
       "comment": "Short controller status value.",
       "localizations": {
@@ -550,6 +555,7 @@
         }
       }
     },
+    "Connection details": {},
     "Control": {
       "comment": "Name of the Control keyboard modifier when used as a mapped output.",
       "localizations": {
@@ -582,6 +588,9 @@
         }
       }
     },
+    "Controller not connected": {
+      "comment": "Visible controller connection summary in the floating status bar."
+    },
     "Controller not found": {
       "localizations": {
         "en": {
@@ -591,6 +600,9 @@
           }
         }
       }
+    },
+    "Controller: %arg": {
+      "comment": "Status-menu summary for controller connection."
     },
     "Copy": {
       "localizations": {
@@ -604,6 +616,10 @@
     },
     "Create": {},
     "Create Profile": {},
+    "Create your own profile": {
+      "comment": "Setup checklist step title."
+    },
+    "Currently held (simulated)": {},
     "Cut": {
       "localizations": {
         "en": {
@@ -615,6 +631,9 @@
       }
     },
     "Default is read-only": {},
+    "Default is read-only. Duplicate it to make changes.": {
+      "comment": "Workspace notice shown while the read-only Default profile is active."
+    },
     "Defaults": {
       "localizations": {
         "en": {
@@ -661,6 +680,7 @@
         }
       }
     },
+    "Done": {},
     "Down arrow": {
       "localizations": {
         "en": {
@@ -671,6 +691,11 @@
         }
       }
     },
+    "Draft Only · No Input Sent to macOS": {},
+    "Draft export failed": {
+      "comment": "Alert title shown when exporting an unsaved draft fails."
+    },
+    "Dragging": {},
     "Duplicate Default to Edit": {},
     "Duplicate Default to create an editable profile": {},
     "Duplicate Profile": {},
@@ -685,6 +710,25 @@
         }
       }
     },
+    "Edited": {
+      "comment": "Window subtitle shown beside the title while the profile has unsaved changes."
+    },
+    "Either grip touched": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Either trackpad touched": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Enable": {},
+    "Enable Mapped output": {
+      "comment": "Readiness action shown when setup is ready and output is off."
+    },
+    "Enable Output": {
+      "comment": "Status-menu command that turns mapped output on or off, and the setup checklist button that turns it on."
+    },
+    "Enable Paddr in Accessibility, then enable output again.": {},
     "Enable Paddr in Accessibility, then return to the app.": {
       "localizations": {
         "en": {
@@ -694,6 +738,9 @@
           }
         }
       }
+    },
+    "Enable Paddr in Accessibility, then turn Mapped output on again.": {
+      "comment": "Recovery instruction after output is blocked by Accessibility permission."
     },
     "Enable Paddr in Input Monitoring (add it with + if it isn’t listed), then relaunch Paddr.": {
       "comment": "Status guidance after opening Input Monitoring settings.",
@@ -706,6 +753,33 @@
         }
       }
     },
+    "Enable gyro in an editable profile, then choose Save & Apply.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Enable or disable mapped output": {
+      "comment": "Help text for the Mapped output switch in the bottom status bar."
+    },
+    "Enable or disable output": {
+      "comment": "Help for the native Enable output switch."
+    },
+    "Enable output": {},
+    "Enable output before calibrating gyro.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Enable output to calibrate and aim. Save & Apply any changes first.": {
+      "comment": "Gyro status while motion is available and mapped output is off.",
+      "extractionState": "manual"
+    },
+    "Enable output, then choose Calibrate.": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
+    "Enable output, then hold the controller still.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
     "Escape": {
       "localizations": {
         "en": {
@@ -715,6 +789,12 @@
           }
         }
       }
+    },
+    "Explains each pointer tuning setting.": {
+      "comment": "Tooltip and accessibility help for the information button beside the Pointer tuning heading."
+    },
+    "Export Draft…": {
+      "comment": "Button opening a save panel to export the current unsaved draft."
     },
     "Four corners": {
       "localizations": {
@@ -736,6 +816,39 @@
         }
       }
     },
+    "Grip touch": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Gyro activation": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Gyro aiming active.": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Gyro aiming turns controller rotation into mouse movement. Choose a touch for Activation, or Always. Save & Apply changes and enable output, then choose Calibrate. Put the controller down on a stable surface, or hold it still, before starting calibration. With touch activation, release the control after calibration, then touch again to aim. Calibration resets sensor bias without changing your mappings; it requires active output, fresh motion data and no profile operation in progress.": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
+    "Gyro aiming turns controller rotation into mouse movement. Choose a touch to activate it, or Always. Save & Apply changes before enabling output. Keep the controller still for calibration. With touch activation, release the control after enabling output, then touch again to aim. Calibrate Again resets sensor bias without changing your mappings; it requires active output, fresh motion data and no profile operation in progress.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Gyro sensitivity": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Gyro smoothing": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Gyro to mouse": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Gyro tuning": {},
     "Help": {
       "localizations": {
         "en": {
@@ -766,6 +879,22 @@
         }
       }
     },
+    "Higher values increase fast-motion gain. Turning acceleration off keeps your strength setting.": {
+      "comment": "Pointer acceleration switch and strength control.",
+      "extractionState": "manual"
+    },
+    "Hold an action while your hand touches a grip. This senses contact, not squeeze pressure.": {},
+    "Hold this rear button to hold its assigned action. None sends no input.": {
+      "comment": "Help for each rear-button action picker."
+    },
+    "Holding angle": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Horizontal sensitivity": {
+      "comment": "Independent horizontal gyro gain; does not change the vertical or base sensitivity.",
+      "extractionState": "manual"
+    },
     "Idle": {
       "comment": "Short status value indicating that mapped output is idle.",
       "localizations": {
@@ -777,6 +906,8 @@
         }
       }
     },
+    "Ignores rotation slower than this rate after stationary calibration.": {},
+    "Inactive": {},
     "Input Monitoring": {
       "comment": "Permission tile title for the Input Monitoring grant.",
       "localizations": {
@@ -810,6 +941,21 @@
         }
       }
     },
+    "Input Monitoring access needed": {
+      "comment": "Persistent setup banner when Input Monitoring has not been granted."
+    },
+    "Input Monitoring and Accessibility are allowed.": {
+      "comment": "Setup checklist detail once both permissions are granted."
+    },
+    "Input Monitoring and Accessibility are needed. You can keep editing.": {
+      "comment": "Floating status bar and window layout controls.",
+      "extractionState": "manual"
+    },
+    "Input Monitoring is needed to read your controller.": {},
+    "Input Monitoring is needed to read your controller. You can keep editing.": {
+      "comment": "Floating status bar and window layout controls.",
+      "extractionState": "manual"
+    },
     "Input Monitoring needed": {
       "comment": "Onboarding label when Input Monitoring is not yet granted.",
       "localizations": {
@@ -831,6 +977,39 @@
           }
         }
       }
+    },
+    "Inside neutral region": {},
+    "Invert horizontal": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Invert vertical": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Keep the controller still until Calibrated, Ready appears.": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
+    "Keep the controller still until Ready appears.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Keep the controller still while a fresh gyro calibration is measured.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Keeps the cursor fixed during a tap. Moving beyond the tolerance cancels the tap and resumes pointer tracking.": {
+      "comment": "Help text for pointer-mode tap stabilization."
+    },
+    "L4": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
+    "L5": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
+    "Layout": {
+      "comment": "Label for the zone layout picker."
     },
     "Left": {
       "localizations": {
@@ -872,6 +1051,24 @@
         }
       }
     },
+    "Left grip": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Left grip touch action": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Left grip touched": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Left rear button L4 action": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
+    "Left rear button L5 action": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
     "Left trackpad": {
       "localizations": {
         "en": {
@@ -882,9 +1079,81 @@
         }
       }
     },
+    "Left trackpad behavior": {
+      "comment": "Accessible name for the left pad's single-selection mode group."
+    },
     "Level %arg, %arg": {
       "comment": "Battery-pill accessibility value; the arguments are percentage and charge state."
     },
+    "Live Mapping Lab": {},
+    "Live Mapping Lab summary": {},
+    "Load the current profiles from disk": {
+      "comment": "Help text for the conflict-recovery reload button."
+    },
+    "Mapped output": {
+      "comment": "Label for the master trackpad-output toggle.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapped output"
+          }
+        }
+      }
+    },
+    "Mapped output is active.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapped output is active."
+          }
+        }
+      }
+    },
+    "Mapped output is off.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapped output is off."
+          }
+        }
+      }
+    },
+    "Mapped output is unavailable until mapped keys and mouse buttons finish releasing.": {
+      "comment": "Disabled reason for the output switch during release."
+    },
+    "Mapped output is unavailable while Paddr prepares the current profile.": {
+      "comment": "Disabled reason for the output switch during initialization."
+    },
+    "Mapped output is unavailable while the profile operation finishes.": {
+      "comment": "Disabled reason for the output switch during a profile operation."
+    },
+    "Mapped output stopped because of an error.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapped output stopped because of an error."
+          }
+        }
+      }
+    },
+    "Mapped output stopped because of an error. Check the puck and controller, then turn Mapped output on again.": {
+      "comment": "Recovery instruction after a trackpad-output failure."
+    },
+    "Mapped output stopped.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapped output stopped."
+          }
+        }
+      }
+    },
+    "Match how you hold the controller: 0° is flat and 90° is upright.": {},
     "Minimize": {
       "localizations": {
         "en": {
@@ -924,6 +1193,22 @@
           }
         }
       }
+    },
+    "Motion data available. Gyro output is off in this draft.": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Motion data unavailable. Connect the controller through the puck.": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Motion data unavailable. Paddr waits for the controller to send it.": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Motion unavailable": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
     },
     "Needed": {
       "comment": "Short status value indicating that system access is needed.",
@@ -970,6 +1255,15 @@
       }
     },
     "New Profile": {},
+    "Next step": {
+      "comment": "Accessibility value of the setup step to do next."
+    },
+    "No additional tuning enabled": {},
+    "No simulated actions yet.": {},
+    "Noise threshold": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
     "None": {
       "localizations": {
         "en": {
@@ -979,6 +1273,9 @@
           }
         }
       }
+    },
+    "Not done": {
+      "comment": "Accessibility value of a setup step that is not complete."
     },
     "Not found": {
       "comment": "Short controller status value when no compatible controller is connected.",
@@ -990,6 +1287,9 @@
           }
         }
       }
+    },
+    "OK": {
+      "comment": "Default dismissal button for an informational alert."
     },
     "Off": {
       "localizations": {
@@ -1012,6 +1312,11 @@
         }
       }
     },
+    "On enabling output, hold the controller still to calibrate. Always-on aiming starts after calibration.": {},
+    "On enabling output, hold the controller still to calibrate. Release the activation touch, then touch again to aim.": {},
+    "Open Accessibility Settings": {
+      "comment": "Accessibility name for the action that opens Accessibility privacy settings."
+    },
     "Open Configuration": {
       "localizations": {
         "en": {
@@ -1033,6 +1338,9 @@
         }
       }
     },
+    "Open Input Monitoring Settings": {
+      "comment": "Accessibility name for the action that opens Input Monitoring privacy settings."
+    },
     "Open Settings": {
       "comment": "Button that opens the relevant macOS privacy settings page.",
       "localizations": {
@@ -1043,6 +1351,13 @@
           }
         }
       }
+    },
+    "Open Setup…": {},
+    "Open Source Notices": {
+      "comment": "Accessibility description for the open-source notices command."
+    },
+    "Open Source Notices…": {
+      "comment": "Menu command that opens the licenses bundled with Paddr."
     },
     "Option": {
       "comment": "Name of the Option keyboard modifier when used as a mapped output.",
@@ -1086,6 +1401,32 @@
         }
       }
     },
+    "Output is active.": {
+      "comment": "Output status while mapped input is running."
+    },
+    "Output is off.": {
+      "comment": "Output status when mapped actions are disabled."
+    },
+    "Output is on. It starts once the steps above are done.": {
+      "comment": "Setup checklist detail when output is enabled but an earlier step is unfinished."
+    },
+    "Output is unavailable until mapped keys and mouse buttons finish releasing.": {
+      "comment": "Disabled output-switch explanation while releasing held input."
+    },
+    "Output is unavailable while Paddr prepares the current profile.": {
+      "comment": "Disabled output-switch explanation during initialization."
+    },
+    "Output is unavailable while the profile operation finishes.": {
+      "comment": "Disabled output-switch explanation during a profile operation."
+    },
+    "Output status": {
+      "comment": "Floating status bar and window layout controls.",
+      "extractionState": "manual"
+    },
+    "Output stopped because of an error. Check the puck and controller, then enable output again.": {},
+    "Output stopped.": {
+      "comment": "Output status after mapped input stops."
+    },
     "Output waiting": {
       "localizations": {
         "en": {
@@ -1095,6 +1436,9 @@
           }
         }
       }
+    },
+    "Output: %arg": {
+      "comment": "Status-menu summary for mapped output."
     },
     "Paddr": {
       "localizations": {
@@ -1125,6 +1469,15 @@
           }
         }
       }
+    },
+    "Paddr couldn’t finish releasing mapped input. Quit Paddr again to retry cleanup.": {
+      "comment": "Recovery instruction after application termination cannot release mapped input."
+    },
+    "Paddr repaired the saved profile selection. Review the profiles, then choose Save & Apply.": {
+      "comment": "Recovery instruction after Paddr repairs a saved profile selection."
+    },
+    "Paddr. %arg. %arg. %arg. %arg.": {
+      "comment": "Menu-bar status item summary in output, controller, puck, profile order."
     },
     "Paste": {
       "localizations": {
@@ -1157,6 +1510,13 @@
         }
       }
     },
+    "Pointer Acceleration Strength": {
+      "comment": "Pointer acceleration switch and strength control.",
+      "extractionState": "manual"
+    },
+    "Pointer Smoothing Strength": {
+      "comment": "Accessibility name for the pointer-smoothing strength slider."
+    },
     "Pointer acceleration": {
       "comment": "Speed-dependent pointer gain setting.",
       "localizations": {
@@ -1168,6 +1528,7 @@
         }
       }
     },
+    "Pointer dead zone": {},
     "Pointer settings": {
       "localizations": {
         "en": {
@@ -1177,6 +1538,13 @@
           }
         }
       }
+    },
+    "Pointer smoothing": {
+      "comment": "Per-trackpad control for adaptive pointer smoothing."
+    },
+    "Pointer tuning": {},
+    "Preparing Paddr": {
+      "comment": "Readiness state shown while the model initializes."
     },
     "Preview": {
       "localizations": {
@@ -1189,9 +1557,24 @@
       }
     },
     "Profile": {},
+    "Profile Actions": {
+      "comment": "Visible menu label for actions that manage an editable profile."
+    },
+    "Profile change couldn’t be completed. Review the profile details, then try again.": {
+      "comment": "Recovery instruction after invalid profile-management input."
+    },
+    "Profile change couldn’t be saved. Make the change again. If it still fails, reopen Paddr.": {
+      "comment": "Recovery instruction after a profile-management save failure."
+    },
     "Profile name": {},
     "Profile names must be nonempty and unique, ignoring case.": {},
+    "Profile: %arg": {
+      "comment": "Status-menu summary for the active profile; the argument is its user-visible name."
+    },
     "Profiles": {},
+    "Profiles changed in another app or CLI process. Your draft is still here—export your draft, reload the saved profiles, or keep editing.": {
+      "comment": "Recovery instruction when another process modified the profile file on disk."
+    },
     "Puck": {
       "comment": "Short status title for the puck indicator.",
       "localizations": {
@@ -1203,6 +1586,17 @@
         }
       }
     },
+    "Puck: %arg": {
+      "comment": "Status-menu summary for the puck"
+    },
+    "Put the controller down on a stable surface, or hold it still, then choose Calibrate.": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
+    "Put the controller down on a stable surface, or hold it still. Choose Calibrate, then keep it still until Calibrated, Ready appears.": {
+      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
+      "extractionState": "manual"
+    },
     "Quit Paddr": {
       "localizations": {
         "en": {
@@ -1212,6 +1606,15 @@
           }
         }
       }
+    },
+    "Quit Without Saving": {
+      "comment": "Destructive unsaved-quit alert action."
+    },
+    "R4": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
+    "R5": {
+      "comment": "Rear-button configuration or draft restoration interface."
     },
     "Ready": {
       "localizations": {
@@ -1223,6 +1626,11 @@
         }
       }
     },
+    "Ready — touch pads, press rear buttons, touch grips, or move gyro to preview.": {},
+    "Rear buttons": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
+    "Rear buttons & grips": {},
     "Receives Steam Controller 2 reports from the puck.": {
       "comment": "Permission tile detail for the Input Monitoring grant.",
       "localizations": {
@@ -1234,6 +1642,7 @@
         }
       }
     },
+    "Recent simulated actions": {},
     "Redo": {
       "localizations": {
         "en": {
@@ -1264,6 +1673,25 @@
         }
       }
     },
+    "Release assigned controls to activate output before calibrating.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Release assigned controls to activate output, then hold still.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Release both trackpads and any assigned rear buttons": {
+      "comment": "Readiness action shown while output waits for neutral trackpads."
+    },
+    "Release both trackpads and any assigned rear buttons or grips": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Release both trackpads and any assigned rear buttons or grips to activate output…": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
     "Release both trackpads and any assigned rear buttons to activate output…": {
       "localizations": {
         "en": {
@@ -1273,6 +1701,10 @@
           }
         }
       }
+    },
+    "Released": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
     },
     "Releasing": {
       "comment": "Short status value while held outputs are being released.",
@@ -1295,8 +1727,22 @@
         }
       }
     },
+    "Reload Profiles": {
+      "comment": "Destructive confirmation button that reloads saved profiles from disk."
+    },
+    "Reload Profiles…": {
+      "comment": "Button that reloads saved profiles after a storage conflict."
+    },
+    "Reload saved profiles?": {
+      "comment": "Confirmation alert title before discarding unsaved edits to reload profiles from disk."
+    },
+    "Reloading discards your unsaved draft and loads the profiles saved on disk. Export your draft first if you want a copy.": {
+      "comment": "Confirmation alert message explaining that reloading discards unsaved edits."
+    },
     "Rename": {},
     "Rename Profile": {},
+    "Reports: %arg · Actions: %arg": {},
+    "Reports: %lld · Actions: %lld": {},
     "Request": {
       "comment": "Button that requests a macOS privacy permission.",
       "localizations": {
@@ -1307,6 +1753,12 @@
           }
         }
       }
+    },
+    "Request Accessibility": {
+      "comment": "Accessibility name for the action that requests Accessibility permission."
+    },
+    "Request Input Monitoring": {
+      "comment": "Accessibility name for the action that requests Input Monitoring permission."
     },
     "Required": {
       "localizations": {
@@ -1329,6 +1781,11 @@
         }
       }
     },
+    "Reset Target": {},
+    "Reset Window Size": {
+      "comment": "Floating status bar and window layout controls.",
+      "extractionState": "manual"
+    },
     "Restore Defaults": {
       "comment": "Profile actions menu item that resets the draft configuration to defaults.",
       "localizations": {
@@ -1340,6 +1797,9 @@
         }
       }
     },
+    "Restore defaults?": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
     "Return": {
       "localizations": {
         "en": {
@@ -1349,6 +1809,12 @@
           }
         }
       }
+    },
+    "Revert to Saved": {
+      "comment": "Profile command and confirmation button that discards unsaved draft changes."
+    },
+    "Revert to saved?": {
+      "comment": "Title of the confirmation shown before unsaved draft changes are discarded."
     },
     "Right": {
       "localizations": {
@@ -1380,6 +1846,24 @@
         }
       }
     },
+    "Right grip": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Right grip touch action": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Right grip touched": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Right rear button R4 action": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
+    "Right rear button R5 action": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
     "Right trackpad": {
       "localizations": {
         "en": {
@@ -1390,6 +1874,9 @@
         }
       }
     },
+    "Right trackpad behavior": {
+      "comment": "Accessible name for the right pad's single-selection mode group."
+    },
     "Save & Apply": {
       "localizations": {
         "en": {
@@ -1399,6 +1886,28 @@
           }
         }
       }
+    },
+    "Save & Apply needed": {
+      "comment": "Gyro settings are enabled only in the unsaved profile draft.",
+      "extractionState": "manual"
+    },
+    "Save & Quit": {
+      "comment": "Default unsaved-quit alert action."
+    },
+    "Save a separate copy of your draft without overwriting the changed profile file": {
+      "comment": "Help text for exporting a separate copy of the draft during a storage conflict."
+    },
+    "Save changes before quitting?": {
+      "comment": "Title of the unsaved-quit alert."
+    },
+    "Save or revert your changes first": {
+      "comment": "Tooltip on a disabled profile command while the draft has unsaved changes."
+    },
+    "Save this profile and apply it to output": {
+      "comment": "Tooltip for Save & Apply while there are unsaved changes."
+    },
+    "Save this profile first": {
+      "comment": "Tooltip on a disabled profile command while a recovered profile still needs its first save."
     },
     "Saved": {
       "localizations": {
@@ -1419,6 +1928,12 @@
           }
         }
       }
+    },
+    "Saved settings couldn’t be loaded. Repair or move the existing configuration file in ~/.config/Paddr, ~/.config/PuckPads, ~/.config/TracksBack, or ~/.config/TrackIsBack, then reopen Paddr.": {
+      "comment": "Recovery instruction for unreadable current or legacy saved settings."
+    },
+    "Saving is unavailable right now": {
+      "comment": "Tooltip for Save & Apply while it is disabled for a reason other than a pending save."
     },
     "Scroll": {
       "localizations": {
@@ -1502,6 +2017,9 @@
         }
       }
     },
+    "Set up Paddr": {
+      "comment": "Title of the setup checklist in the configuration window."
+    },
     "Settings could not be saved. Your edits are still available.": {
       "localizations": {
         "en": {
@@ -1511,6 +2029,9 @@
           }
         }
       }
+    },
+    "Settings couldn’t be saved. Your edits are still available. Try saving again.": {
+      "comment": "Recovery instruction after a configuration save failure."
     },
     "Shift": {
       "comment": "Name of the Shift keyboard modifier when used as a mapped output.",
@@ -1533,6 +2054,14 @@
         }
       }
     },
+    "Simulated pointer & scroll target": {},
+    "Skip Setup": {
+      "comment": "Button that hides the setup checklist before setup is complete."
+    },
+    "Smoothing %arg": {},
+    "Smooths slow pointer jitter while preserving fast movement. The slider controls smoothing strength.": {
+      "comment": "Help text for adaptive pointer smoothing."
+    },
     "Some settings are invalid. Review the values and try again.": {
       "localizations": {
         "en": {
@@ -1542,6 +2071,9 @@
           }
         }
       }
+    },
+    "Some settings are invalid. Review the values, then choose Save & Apply again.": {
+      "comment": "Recovery instruction for invalid settings."
     },
     "Space": {
       "comment": "Name of the Space keyboard key when used as a mapped output.",
@@ -1575,6 +2107,9 @@
           }
         }
       }
+    },
+    "Switch, create, duplicate, rename, revert, or delete profiles": {
+      "comment": "Tooltip for the profile menu in the toolbar."
     },
     "Switching profiles replaces the current draft. Unsaved changes will not be copied.": {},
     "Switching to %arg": {
@@ -1613,6 +2148,9 @@
         }
       }
     },
+    "Tap Stabilization Tolerance": {
+      "comment": "Accessibility name for the tap-stabilization tolerance slider."
+    },
     "Tap area": {
       "localizations": {
         "en": {
@@ -1622,6 +2160,17 @@
           }
         }
       }
+    },
+    "Tap radius %arg": {},
+    "Tap stabilization": {
+      "comment": "Per-trackpad control that keeps the cursor steady during a touch tap."
+    },
+    "Tap stabilization %arg": {},
+    "Test your current draft with live controller input without sending events to macOS": {},
+    "Testing %@": {},
+    "Testing unsaved draft of %@": {},
+    "The puck and controller are connected.": {
+      "comment": "Setup checklist detail once the puck and controller are connected."
     },
     "The radius starts at the pad center. Leaving it cancels the tap. At 0%, taps use the maximum-movement limit.": {
       "comment": "Help text for the Pointer-mode center tap radius slider.",
@@ -1634,6 +2183,18 @@
         }
       }
     },
+    "There are no unsaved changes": {
+      "comment": "Tooltip for Save & Apply while it is disabled because nothing changed."
+    },
+    "There are no unsaved changes to revert": {
+      "comment": "Tooltip on the disabled Revert to Saved command."
+    },
+    "This discards your unsaved changes and shows the profile as it was last saved. Output is not affected.": {
+      "comment": "Message of the Revert to Saved confirmation."
+    },
+    "This replaces your unsaved draft with defaults. Save & Apply is still required to update the profile.": {
+      "comment": "Rear-button configuration or draft restoration interface."
+    },
     "This trackpad will not emit pointer, scroll, or button input.": {
       "localizations": {
         "en": {
@@ -1643,6 +2204,9 @@
           }
         }
       }
+    },
+    "Tilt for horizontal aiming": {
+      "comment": "Gyro tuning switch: use side-to-side tilt instead of turning to control horizontal mouse movement."
     },
     "Top": {
       "localizations": {
@@ -1684,6 +2248,7 @@
         }
       }
     },
+    "Touch holds the assigned action; releasing the grip releases it. A grip can also activate gyro aiming.": {},
     "Touch tap": {
       "localizations": {
         "en": {
@@ -1725,6 +2290,14 @@
         }
       }
     },
+    "Touching": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Touching a grip holds its assigned key or mouse button; releasing it releases that action. This senses hand contact, not squeeze pressure. A grip can also activate gyro aiming.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
     "Track pointer inside tap radius": {
       "comment": "Per-pad Pointer-mode toggle. On means pointer tracking continues inside and across the center tap radius.",
       "localizations": {
@@ -1746,17 +2319,6 @@
         }
       }
     },
-    "Mapped output": {
-      "comment": "Label for the master trackpad-output toggle.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mapped output"
-          }
-        }
-      }
-    },
     "Trackpad off": {
       "localizations": {
         "en": {
@@ -1767,46 +2329,12 @@
         }
       }
     },
-    "Mapped output is active.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mapped output is active."
-          }
-        }
-      }
+    "Try Draft…": {},
+    "Turn off Enable output to test your draft in Live Mapping Lab": {},
+    "Turn on output, then release both trackpads so mapped input starts from neutral.": {
+      "comment": "Setup checklist detail for the Enable output step."
     },
-    "Mapped output is off.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mapped output is off."
-          }
-        }
-      }
-    },
-    "Mapped output stopped because of an error.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mapped output stopped because of an error."
-          }
-        }
-      }
-    },
-    "Mapped output stopped.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mapped output stopped."
-          }
-        }
-      }
-    },
+    "Turning on saves your pending changes.": {},
     "Undo": {
       "localizations": {
         "en": {
@@ -1858,6 +2386,9 @@
         }
       }
     },
+    "Use side-to-side tilt instead of turning for horizontal aiming. Holding angle applies to both modes; up and down aiming is unchanged.": {
+      "comment": "Help for the horizontal gyro tilt setting; vertical aiming is unaffected and holding-angle compensation still applies."
+    },
     "Validating source": {
       "comment": "Controller battery charge state while its power source is being validated.",
       "localizations": {
@@ -1868,6 +2399,21 @@
           }
         }
       }
+    },
+    "Vertical sensitivity": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
+    "Wait for mapped input to release": {
+      "comment": "Readiness action shown while mapped output is being released."
+    },
+    "Wait for mapped output to finish releasing before testing your draft": {},
+    "Wait for the current profile operation to finish before calibrating.": {
+      "comment": "Controller sensor settings, calibration guidance, or information popover.",
+      "extractionState": "manual"
+    },
+    "Wait for the profile operation to finish": {
+      "comment": "Readiness action shown while a profile write temporarily disables output controls."
     },
     "Waiting": {
       "comment": "Short status value indicating that output is waiting for a controller.",
@@ -1890,6 +2436,12 @@
         }
       }
     },
+    "Waiting for neutral controls before previewing output.": {},
+    "Waiting for neutral: %@": {},
+    "Waiting for output to arm before calibration.": {
+      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
+      "extractionState": "manual"
+    },
     "When on, pointer movement continues inside and across the center tap radius. When off, the radius also acts as a pointer dead zone.": {
       "comment": "Help text for the per-pad center tap tracking toggle.",
       "localizations": {
@@ -1911,6 +2463,13 @@
         }
       }
     },
+    "Would send: %@": {},
+    "You can reopen this from Help > Paddr Guide.": {
+      "comment": "Setup checklist note; Help and Paddr Guide are the menu and menu item names."
+    },
+    "You’re editing your own profile. Default stays as a read-only reference.": {
+      "comment": "Setup checklist detail once an editable profile is active."
+    },
     "Zero is linear. Higher values increase fast-motion gain.": {
       "comment": "Help text for the pointer acceleration slider.",
       "localizations": {
@@ -1929,6 +2488,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Zone action"
+          }
+        }
+      }
+    },
+    "Zone layout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zone layout"
           }
         }
       }
@@ -1962,546 +2531,6 @@
           }
         }
       }
-    },
-    "Rear buttons": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "L4": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "L5": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "R4": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "R5": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "Left rear button L4 action": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "Left rear button L5 action": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "Right rear button R4 action": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "Right rear button R5 action": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "Restore defaults?": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "This replaces your unsaved draft with defaults. Save & Apply is still required to update the profile.": {
-      "comment": "Rear-button configuration or draft restoration interface."
-    },
-    "Hold this rear button to hold its assigned action. None sends no input.": {
-      "comment": "Help for each rear-button action picker."
-    },
-    "Acceleration %arg": {},
-    "Allow Paddr to read your controller and send your mapped actions. You can edit profiles before granting access.": {},
-    "Allow access": {},
-    "Battery %arg": {},
-    "Connection details": {},
-    "Done": {},
-    "Enable Paddr in Accessibility, then enable output again.": {},
-    "Enable": {},
-    "Enable output": {},
-    "No additional tuning enabled": {},
-    "Open Setup…": {},
-    "Output stopped because of an error. Check the puck and controller, then enable output again.": {},
-    "Pointer dead zone": {},
-    "Pointer tuning": {},
-    "Smoothing %arg": {},
-    "Tap radius %arg": {},
-    "Tap stabilization %arg": {},
-    "Turning on saves your pending changes.": {},
-    "Input Monitoring access needed": {
-      "comment": "Persistent setup banner when Input Monitoring has not been granted."
-    },
-    "Accessibility access needed": {
-      "comment": "Persistent setup banner when Accessibility has not been granted."
-    },
-    "Controller not connected": {
-      "comment": "Visible controller connection summary in the floating status bar."
-    },
-    "Output is off.": {
-      "comment": "Output status when mapped actions are disabled."
-    },
-    "Output is active.": {
-      "comment": "Output status while mapped input is running."
-    },
-    "Output stopped.": {
-      "comment": "Output status after mapped input stops."
-    },
-    "Output is unavailable while Paddr prepares the current profile.": {
-      "comment": "Disabled output-switch explanation during initialization."
-    },
-    "Output is unavailable until mapped keys and mouse buttons finish releasing.": {
-      "comment": "Disabled output-switch explanation while releasing held input."
-    },
-    "Output is unavailable while the profile operation finishes.": {
-      "comment": "Disabled output-switch explanation during a profile operation."
-    },
-    "Enable or disable output": {
-      "comment": "Help for the native Enable output switch."
-    },
-    "%arg Turning on saves your pending changes.": {
-      "comment": "Accessible output-switch help; the argument is the current disabled reason, followed by the pending-save effect."
-    },
-    "Allow access to use your mappings": {
-      "comment": "Floating status bar and window layout controls.",
-      "extractionState": "manual"
-    },
-    "Input Monitoring and Accessibility are needed. You can keep editing.": {
-      "comment": "Floating status bar and window layout controls.",
-      "extractionState": "manual"
-    },
-    "Input Monitoring is needed to read your controller. You can keep editing.": {
-      "comment": "Floating status bar and window layout controls.",
-      "extractionState": "manual"
-    },
-    "Accessibility is needed to send your mapped actions. You can keep editing.": {
-      "comment": "Floating status bar and window layout controls.",
-      "extractionState": "manual"
-    },
-    "Access is ready.": {
-      "comment": "Floating status bar and window layout controls.",
-      "extractionState": "manual"
-    },
-    "Output status": {
-      "comment": "Floating status bar and window layout controls.",
-      "extractionState": "manual"
-    },
-    "Reset Window Size": {
-      "comment": "Floating status bar and window layout controls.",
-      "extractionState": "manual"
-    },
-    "Pointer Acceleration Strength": {
-      "comment": "Pointer acceleration switch and strength control.",
-      "extractionState": "manual"
-    },
-    "Higher values increase fast-motion gain. Turning acceleration off keeps your strength setting.": {
-      "comment": "Pointer acceleration switch and strength control.",
-      "extractionState": "manual"
-    },
-    "%arg pt/°": {
-      "comment": "Gyro sensitivity in cursor points per degree of controller rotation."
-    },
-    "%arg °/s": {
-      "comment": "Gyro noise threshold in degrees per second."
-    },
-    "Gyro tuning": {},
-    "Hold an action while your hand touches a grip. This senses contact, not squeeze pressure.": {},
-    "Ignores rotation slower than this rate after stationary calibration.": {},
-    "On enabling output, hold the controller still to calibrate. Always-on aiming starts after calibration.": {},
-    "On enabling output, hold the controller still to calibrate. Release the activation touch, then touch again to aim.": {},
-    "Touch holds the assigned action; releasing the grip releases it. A grip can also activate gyro aiming.": {},
-    "Grip touch": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Left grip": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Right grip": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Left grip touch action": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Right grip touch action": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Gyro to mouse": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Activate while": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Gyro activation": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Gyro sensitivity": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Vertical sensitivity": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Invert horizontal": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Invert vertical": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Gyro smoothing": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Noise threshold": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Touching": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Released": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Right grip touched": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Left grip touched": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Either grip touched": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Either trackpad touched": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Always": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Motion data unavailable. Connect the controller through the puck.": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Motion data unavailable. Paddr waits for the controller to send it.": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Motion data available. Gyro output is off in this draft.": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Waiting for output to arm before calibration.": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Calibrating. Keep the controller still.": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Calibrated. Waiting for gyro activation.": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Gyro aiming active.": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Release both trackpads and any assigned rear buttons or grips": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Release both trackpads and any assigned rear buttons or grips to activate output…": {
-      "comment": "Controller-wide gyro and capacitive grip-touch settings or live status.",
-      "extractionState": "manual"
-    },
-    "Enable output to calibrate and aim. Save & Apply any changes first.": {
-      "comment": "Gyro status while motion is available and mapped output is off.",
-      "extractionState": "manual"
-    },
-    "%arg°": {
-      "comment": "Controller holding angle: 0 degrees is flat; 90 degrees is upright."
-    },
-    "0° flat": {},
-    "90° upright": {},
-    "Calibrate Again": {},
-    "Match how you hold the controller: 0° is flat and 90° is upright.": {},
-    "About grip touch": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "About gyro aiming": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Holding angle": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Calibration needed": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Calibrating—hold still": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Motion unavailable": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Aiming": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Connect the controller and wait for fresh motion data.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Enable output, then hold the controller still.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Connect the controller, enable output, then hold still.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Keep the controller still until Ready appears.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Release assigned controls to activate output, then hold still.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Wait for the current profile operation to finish before calibrating.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Enable gyro in an editable profile, then choose Save & Apply.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Enable output before calibrating gyro.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Connect the controller and wait for fresh motion data before calibrating.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Release assigned controls to activate output before calibrating.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Calibration is in progress. Keep the controller still.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Keep the controller still while a fresh gyro calibration is measured.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Touching a grip holds its assigned key or mouse button; releasing it releases that action. This senses hand contact, not squeeze pressure. A grip can also activate gyro aiming.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Gyro aiming turns controller rotation into mouse movement. Choose a touch to activate it, or Always. Save & Apply changes before enabling output. Keep the controller still for calibration. With touch activation, release the control after enabling output, then touch again to aim. Calibrate Again resets sensor bias without changing your mappings; it requires active output, fresh motion data and no profile operation in progress.": {
-      "comment": "Controller sensor settings, calibration guidance, or information popover.",
-      "extractionState": "manual"
-    },
-    "Save & Apply needed": {
-      "comment": "Gyro settings are enabled only in the unsaved profile draft.",
-      "extractionState": "manual"
-    },
-    "Choose Save & Apply to enable gyro calibration.": {
-      "comment": "Gyro settings are enabled only in the unsaved profile draft.",
-      "extractionState": "manual"
-    },
-    "%arg\n\n%arg": {
-      "comment": "Current gyro instruction followed by its general help text.",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "%1$arg\n\n%2$arg"
-          }
-        }
-      }
-    },
-    "Calibrated, Ready": {
-      "comment": "Gyro calibration completed and aiming is ready for activation.",
-      "extractionState": "manual"
-    },
-    "Activation": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Calibrate": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Calibrate Gyro": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Put the controller down on a stable surface, or hold it still. Choose Calibrate, then keep it still until Calibrated, Ready appears.": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Put the controller down on a stable surface, or hold it still, then choose Calibrate.": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Enable output, then choose Calibrate.": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Connect the controller, enable output, then choose Calibrate.": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Keep the controller still until Calibrated, Ready appears.": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Gyro aiming turns controller rotation into mouse movement. Choose a touch for Activation, or Always. Save & Apply changes and enable output, then choose Calibrate. Put the controller down on a stable surface, or hold it still, before starting calibration. With touch activation, release the control after calibration, then touch again to aim. Calibration resets sensor bias without changing your mappings; it requires active output, fresh motion data and no profile operation in progress.": {
-      "comment": "Controller sensor settings and explicit gyro calibration guidance.",
-      "extractionState": "manual"
-    },
-    "Tilt for horizontal aiming": {
-      "comment": "Gyro tuning switch: use side-to-side tilt instead of turning to control horizontal mouse movement."
-    },
-    "Use side-to-side tilt instead of turning for horizontal aiming. Holding angle applies to both modes; up and down aiming is unchanged.": {
-      "comment": "Help for the horizontal gyro tilt setting; vertical aiming is unaffected and holding-angle compensation still applies."
-    },
-    "Horizontal sensitivity": {
-      "comment": "Independent horizontal gyro gain; does not change the vertical or base sensitivity.",
-      "extractionState": "manual"
-    },
-    "Adjusts left and right aiming without changing up and down aiming. Defaults to 2.5×.": {
-      "comment": "Independent horizontal gyro gain; does not change the vertical or base sensitivity.",
-      "extractionState": "manual"
-    },
-    "Enable Output": {
-      "comment": "Status-menu command that turns mapped output on or off, and the setup checklist button that turns it on."
-    },
-    "Explains each pointer tuning setting.": {
-      "comment": "Tooltip and accessibility help for the information button beside the Pointer tuning heading."
-    },
-    "About pointer tuning": {
-      "comment": "Accessibility name of the information button beside the Pointer tuning heading."
-    },
-    "Save or revert your changes first": {
-      "comment": "Tooltip on a disabled profile command while the draft has unsaved changes."
-    },
-    "There are no unsaved changes to revert": {
-      "comment": "Tooltip on the disabled Revert to Saved command."
-    },
-    "Revert to Saved": {
-      "comment": "Profile command and confirmation button that discards unsaved draft changes."
-    },
-    "Revert to saved?": {
-      "comment": "Title of the confirmation shown before unsaved draft changes are discarded."
-    },
-    "This discards your unsaved changes and shows the profile as it was last saved. Output is not affected.": {
-      "comment": "Message of the Revert to Saved confirmation."
-    },
-    "Switch, create, duplicate, rename, revert, or delete profiles": {
-      "comment": "Tooltip for the profile menu in the toolbar."
-    },
-    "Save this profile and apply it to output": {
-      "comment": "Tooltip for Save & Apply while there are unsaved changes."
-    },
-    "There are no unsaved changes": {
-      "comment": "Tooltip for Save & Apply while it is disabled because nothing changed."
-    },
-    "Default is read-only. Duplicate it to make changes.": {
-      "comment": "Workspace notice shown while the read-only Default profile is active."
-    },
-    "Set up Paddr": {
-      "comment": "Title of the setup checklist in the configuration window."
-    },
-    "You can reopen this from Help > Paddr Guide.": {
-      "comment": "Setup checklist note; Help and Paddr Guide are the menu and menu item names."
-    },
-    "Skip Setup": {
-      "comment": "Button that hides the setup checklist before setup is complete."
-    },
-    "Input Monitoring and Accessibility are allowed.": {
-      "comment": "Setup checklist detail once both permissions are granted."
-    },
-    "The puck and controller are connected.": {
-      "comment": "Setup checklist detail once the puck and controller are connected."
-    },
-    "You’re editing your own profile. Default stays as a read-only reference.": {
-      "comment": "Setup checklist detail once an editable profile is active."
-    },
-    "Turn on output, then release both trackpads so mapped input starts from neutral.": {
-      "comment": "Setup checklist detail for the Enable output step."
-    },
-    "Connect your controller": {
-      "comment": "Setup checklist step title."
-    },
-    "Create your own profile": {
-      "comment": "Setup checklist step title."
-    },
-    "Next step": {
-      "comment": "Accessibility value of the setup step to do next."
-    },
-    "Not done": {
-      "comment": "Accessibility value of a setup step that is not complete."
-    },
-    "Connect the puck": {
-      "comment": "Status guidance shown while the puck is missing and Paddr is already looking for it."
-    },
-    "Edited": {
-      "comment": "Window subtitle shown beside the title while the profile has unsaved changes."
-    },
-    "Save this profile first": {
-      "comment": "Tooltip on a disabled profile command while a recovered profile still needs its first save."
-    },
-    "Saving is unavailable right now": {
-      "comment": "Tooltip for Save & Apply while it is disabled for a reason other than a pending save."
-    },
-    "Output is on. It starts once the steps above are done.": {
-      "comment": "Setup checklist detail when output is enabled but an earlier step is unfinished."
-    },
-    "Layout": {
-      "comment": "Label for the zone layout picker."
-    },
-    "Draft export failed": {
-      "comment": "Alert title shown when exporting an unsaved draft fails."
-    },
-    "Export Draft…": {
-      "comment": "Button opening a save panel to export the current unsaved draft."
-    },
-    "Load the current profiles from disk": {
-      "comment": "Help text for the conflict-recovery reload button."
-    },
-    "OK": {
-      "comment": "Default dismissal button for an informational alert."
-    },
-    "Profiles changed in another app or CLI process. Your draft is still here—export your draft, reload the saved profiles, or keep editing.": {
-      "comment": "Recovery instruction when another process modified the profile file on disk."
-    },
-    "Reload Profiles": {
-      "comment": "Destructive confirmation button that reloads saved profiles from disk."
-    },
-    "Reload Profiles…": {
-      "comment": "Button that reloads saved profiles after a storage conflict."
-    },
-    "Reload saved profiles?": {
-      "comment": "Confirmation alert title before discarding unsaved edits to reload profiles from disk."
-    },
-    "Reloading discards your unsaved draft and loads the profiles saved on disk. Export your draft first if you want a copy.": {
-      "comment": "Confirmation alert message explaining that reloading discards unsaved edits."
-    },
-    "Save a separate copy of your draft without overwriting the changed profile file": {
-      "comment": "Help text for exporting a separate copy of the draft during a storage conflict."
     }
   },
   "version": "1.0"

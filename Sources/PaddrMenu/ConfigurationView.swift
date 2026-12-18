@@ -56,5 +56,19 @@ struct ConfigurationView: View {
         .tint(PaddrStyle.controlTint)
         .toolbar { ConfigurationToolbar(model: model, commands: commands) }
         .profileDialogs(model: model, commands: commands)
+        .sheet(isPresented: mappingLabPresented) { MappingLabView(model: model) }
+    }
+
+    private var mappingLabPresented: Binding<Bool> {
+        Binding(
+            get: { model.mappingLab.isPresented },
+            set: { isPresented in
+                if isPresented {
+                    _ = model.openMappingLab()
+                } else {
+                    model.closeMappingLab()
+                }
+            }
+        )
     }
 }

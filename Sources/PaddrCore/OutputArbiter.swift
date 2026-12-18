@@ -153,6 +153,10 @@ public struct OutputArbiter: Sendable {
         return releases
     }
 
+    var heldOutputs: [HeldOutput] {
+        owners.keys.sorted(by: Self.isOrderedBefore)
+    }
+
     private func transition(for action: TrackpadOutputAction) -> (output: HeldOutput, isPressed: Bool)? {
         switch action {
         case let .key(key, isPressed): return (.key(key), isPressed)
