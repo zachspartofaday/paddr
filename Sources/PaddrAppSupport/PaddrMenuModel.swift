@@ -100,6 +100,7 @@ public final class PaddrMenuModel {
     )
     @ObservationIgnored private var profileDocument = ConfigurationProfileDocument.default
     @ObservationIgnored private var storageWriteBlocked = false
+    private var conflictRecoveryPending = false
     @ObservationIgnored private var sessionID: UUID?
     @ObservationIgnored private var sessionConfiguration: PaddrConfiguration?
     private var sessionTeardownCount = 0 {
@@ -271,6 +272,22 @@ public final class PaddrMenuModel {
     public func requestGyroCalibration() -> Bool {
         guard canRecalibrateGyro else { return false }
         return outputGate.requestGyroCalibration()
+    }
+
+    public var hasStorageConflict: Bool {
+        if conflictRecoveryPending { return true }
+        if case .failure(.configurationConflict) = status { return true }
+        return false
+    }
+
+    public var canRecoverFromConflict: Bool {
+        terminationState == .idle
+            && !terminationDecisionInProgress
+            && isInitialized
+            && configurationTask == nil
+            && !profileOperationInProgress
+            && !profileDocumentSaveInProgress
+            && !replacesActiveConfiguration
     }
 
     public var canSaveAndApply: Bool {
@@ -544,6 +561,7 @@ public final class PaddrMenuModel {
 
                 publishProfileDocument(document)
                 savedConfiguration = validated
+                conflictRecoveryPending = false
                 needsInitialSave = false
                 guard draftRevision == revision else { continue }
 
@@ -552,9 +570,9 @@ public final class PaddrMenuModel {
                 return true
             } catch {
                 guard canPersistBeforeTermination else { return false }
-                publishStatus(
-                    .failure(.configurationSave(diagnostic: String(describing: error)))
-                )
+                publishStatus(.failure(ProfileConflictRecovery.menuFailure(for: error) {
+                    .configurationSave(diagnostic: $0)
+                }))
                 return false
             }
         }
@@ -690,8 +708,15 @@ public final class PaddrMenuModel {
             recordConfigurationDidNotCommit(operation: operation)
             guard terminationState == .idle else { return }
             let statusGenerationBeforeFailure = currentStatusGeneration
-            withStatusPublicationGeneration(initiatingStatusGeneration) {
-                publishStatus(.failure(.configurationSave(diagnostic: String(describing: error))))
+            let failure = ProfileConflictRecovery.menuFailure(for: error) {
+                .configurationSave(diagnostic: $0)
+            }
+            let isStorageConflict = recordStorageConflictIfNeeded(failure)
+            withStatusPublicationGeneration(
+                initiatingStatusGeneration,
+                allowsAuthoritativePublication: isStorageConflict && canPublishSupersededConflictNotice
+            ) {
+                publishStatus(.failure(failure))
             }
             if isEnabled,
                configurationEpoch == operation,
@@ -712,6 +737,174 @@ public final class PaddrMenuModel {
         }
         clearConfigurationTask(operation: operation)
         statusDidChange?()
+    }
+
+    /// Builds a validated canonical profile document containing the current draft,
+    /// suitable for exporting to a separate file during conflict recovery.
+    public func draftDocumentForExport() throws -> ConfigurationProfileDocument {
+        try ProfileConflictRecovery.draftExportDocument(
+            from: profileDocument,
+            activeProfileID: activeProfileID,
+            draft: configuration
+        )
+    }
+
+    /// Exports the current draft as a standalone canonical profile document at `url`
+    /// without modifying or overwriting the shared profile store. Returns nil on success
+    /// or a diagnostic string if validation or writing failed.
+    @discardableResult
+    public func exportDraft(to url: URL) async -> String? {
+        do {
+            try ProfileConflictRecovery.validateExportDestination(
+                url,
+                sharedStoreURL: dependencies.sharedProfileStoreURL
+            )
+            let document = try draftDocumentForExport()
+            try await dependencies.exportProfiles(document, to: url)
+            return nil
+        } catch {
+            return String(describing: error)
+        }
+    }
+
+    /// Reloads profiles from disk after an external modification conflict. Requires
+    /// explicit confirmation (`discardChanges == true`) whenever unsaved edits exist,
+    /// and never overwrites the external writer's changes.
+    @discardableResult
+    public func reloadProfilesFromDisk(discardChanges: Bool = false) -> Bool {
+        guard canRecoverFromConflict,
+              !hasUnsavedChanges || discardChanges
+        else { return false }
+
+        configurationEpoch &+= 1
+        let operation = configurationEpoch
+        configurationTaskOutcomes[operation] = .pending
+        profileOperationInProgress = true
+        profileDocumentSaveInProgress = true
+        replacesActiveConfiguration = true
+        let shouldRestart = isEnabled
+        advanceStatusGeneration()
+        var operationStatusGeneration = currentStatusGeneration
+        if shouldRestart {
+            operationStatusGeneration = withStatusPublicationGeneration(operationStatusGeneration) {
+                publishStatus(.releasingOutputs)
+            }
+            lifecycleEpoch &+= 1
+            lifecycleTask?.cancel()
+            lifecycleTask = nil
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            reconnectStatusGeneration = nil
+            activationCommitPending = false
+            sessionID = nil
+            sessionStatusGeneration = nil
+            clearControllerPresence()
+            isRunning = false
+            resolvePendingRelease()
+            sessionTeardownCount += 1
+        }
+        statusDidChange?()
+
+        configurationTask = Task { [weak self] in
+            var releasedTeardown = false
+            let finishTeardownTracking: @MainActor () -> Void = { [weak self] in
+                guard shouldRestart, !releasedTeardown else { return }
+                releasedTeardown = true
+                self?.decrementSessionTeardownCount()
+            }
+            defer { finishTeardownTracking() }
+            guard let self else { return }
+            await initializationTask?.value
+            guard configurationEpoch == operation, terminationState == .idle else {
+                recordConfigurationDidNotCommit(operation: operation)
+                clearConfigurationTask(operation: operation)
+                return
+            }
+            if shouldRestart {
+                let stopOutcome = await dependencies.session.stop()
+                recordStopOutcome(stopOutcome)
+                finishTeardownTracking()
+                guard configurationEpoch == operation, terminationState == .idle else {
+                    recordConfigurationDidNotCommit(operation: operation)
+                    clearConfigurationTask(operation: operation)
+                    return
+                }
+                if case let .failed(diagnostic) = stopOutcome {
+                    if isEnabled { isEnabled = false }
+                    publishStatus(.failure(.output(diagnostic: diagnostic)))
+                    clearConfigurationTask(operation: operation)
+                    startLifecycle(
+                        commitDraft: false,
+                        statusGeneration: currentStatusGeneration,
+                        sessionAlreadyStopped: true
+                    )
+                    statusDidChange?()
+                    return
+                }
+            }
+            do {
+                let loaded = try await dependencies.loadProfiles()
+                guard configurationEpoch == operation, terminationState == .idle else {
+                    recordConfigurationDidNotCommit(operation: operation)
+                    clearConfigurationTask(operation: operation)
+                    return
+                }
+                let document = loaded.document
+                let activeConfiguration = document.activeProfile?.configuration ?? .default
+                publishProfileDocument(document)
+                savedConfiguration = activeConfiguration
+                publishConfiguration(activeConfiguration)
+                storageWriteBlocked = false
+                conflictRecoveryPending = false
+                needsInitialSave = loaded.diagnostic != nil
+                clearConfigurationTask(operation: operation)
+                if let diagnostic = loaded.diagnostic {
+                    withStatusPublicationGeneration(operationStatusGeneration) {
+                        publishStatus(.failure(.configurationRecovered(diagnostic: diagnostic)))
+                    }
+                } else {
+                    withStatusPublicationGeneration(operationStatusGeneration) {
+                        publishStatus(isEnabled ? .waitingForController : .off)
+                    }
+                }
+                if shouldRestart || sessionConfiguration != savedConfiguration {
+                    startLifecycle(
+                        commitDraft: false,
+                        statusGeneration: currentStatusGeneration,
+                        sessionAlreadyStopped: shouldRestart
+                    )
+                }
+            } catch {
+                recordConfigurationDidNotCommit(operation: operation)
+                guard configurationEpoch == operation, terminationState == .idle else {
+                    clearConfigurationTask(operation: operation)
+                    return
+                }
+                storageWriteBlocked = true
+                clearConfigurationTask(operation: operation)
+                let failure = MenuFailure.configurationLoad(diagnostic: String(describing: error))
+                if shouldRestart || isEnabled {
+                    if isEnabled { isEnabled = false }
+                    withStatusPublicationGeneration(
+                        currentStatusGeneration,
+                        allowsAuthoritativePublication: true
+                    ) {
+                        publishStatus(.failure(failure))
+                    }
+                    startLifecycle(
+                        commitDraft: false,
+                        statusGeneration: currentStatusGeneration,
+                        sessionAlreadyStopped: shouldRestart
+                    )
+                } else {
+                    withStatusPublicationGeneration(operationStatusGeneration) {
+                        publishStatus(.failure(failure))
+                    }
+                }
+            }
+            statusDidChange?()
+        }
+        return true
     }
 
     @discardableResult
@@ -1080,17 +1273,26 @@ public final class PaddrMenuModel {
             } catch {
                 recordConfigurationDidNotCommit(operation: operation)
                 clearConfigurationTask(operation: operation)
-                let failure: MenuFailure = clearsInitialSave
-                    ? .configurationSave(diagnostic: String(describing: error))
-                    : .profileSave(diagnostic: String(describing: error))
-                if replacingActiveConfiguration, isEnabled {
-                    isEnabled = false
-                    withStatusPublicationGeneration(currentStatusGeneration) {
+                let failure = ProfileConflictRecovery.menuFailure(for: error) { diagnostic in
+                    clearsInitialSave
+                        ? .configurationSave(diagnostic: diagnostic)
+                        : .profileSave(diagnostic: diagnostic)
+                }
+                if replacingActiveConfiguration, isEnabled || shouldRestart {
+                    if isEnabled { isEnabled = false }
+                    withStatusPublicationGeneration(
+                        currentStatusGeneration,
+                        allowsAuthoritativePublication: true
+                    ) {
                         publishStatus(.failure(failure))
                     }
                 } else {
+                    let isStorageConflict = recordStorageConflictIfNeeded(failure)
                     preservingCurrentOperationalStatusAuthority {
-                        withStatusPublicationGeneration(operationStatusGeneration) {
+                        withStatusPublicationGeneration(
+                            operationStatusGeneration,
+                            allowsAuthoritativePublication: isStorageConflict && canPublishSupersededConflictNotice
+                        ) {
                             publishStatus(.failure(failure))
                         }
                     }
@@ -1377,7 +1579,7 @@ public final class PaddrMenuModel {
                 statusGeneration: lifecycleStatusGeneration ?? currentStatusGeneration
             )
         }
-        guard receiverDescription != nil else {
+        guard receiverDescription != nil, inputMonitoringGranted else {
             if isEnabled {
                 publishAsLifecycleStart { publishStatus(.waitingForController) }
             }
@@ -1462,14 +1664,17 @@ public final class PaddrMenuModel {
                 try await dependencies.saveProfiles(document)
                 publishProfileDocument(document)
                 savedConfiguration = validated
+                conflictRecoveryPending = false
                 needsInitialSave = false
                 guard isCurrent(operation), isEnabled else { return false }
                 guard draftRevision == revision else { continue }
                 publishConfiguration(validated)
                 return true
             } catch {
+                let failure = ProfileConflictRecovery.menuFailure(for: error) { .configurationSave(diagnostic: $0) }
+                _ = recordStorageConflictIfNeeded(failure)
                 failEnable(
-                    .configurationSave(diagnostic: String(describing: error)),
+                    failure,
                     operation: operation,
                     statusGeneration: statusGeneration
                 )
@@ -1537,7 +1742,8 @@ public final class PaddrMenuModel {
                 }
                 model.receiverStateGeneration &+= 1
                 model.receiverDescription = receiverDescription
-                if receiverDescription != nil {
+                model.inputMonitoringGranted = dependencies.inputMonitoringAccess(false) == .granted
+                if receiverDescription != nil, model.inputMonitoringGranted {
                     let reconnectStatusGeneration = model.reconnectStatusGeneration ?? statusGeneration
                     model.clearReconnect(token: token)
                     model.startLifecycle(
@@ -1607,13 +1813,15 @@ public final class PaddrMenuModel {
             let priorReconnectStatusGeneration = reconnectTask == nil
                 ? nil
                 : reconnectStatusGeneration
+            let priorLifecycleStatusGeneration = lifecycleStatusGeneration
             let priorStatusGeneration = currentStatusGeneration
             publishStatus(operationalStatus)
             guard currentStatusGeneration != priorStatusGeneration else { return }
             synchronizeOperationalStatusOwners(
                 sessionID: identifier,
                 sessionStatusGeneration: priorSessionStatusGeneration,
-                reconnectStatusGeneration: priorReconnectStatusGeneration
+                reconnectStatusGeneration: priorReconnectStatusGeneration,
+                lifecycleStatusGeneration: priorLifecycleStatusGeneration
             )
         default:
             break
@@ -1636,6 +1844,7 @@ public final class PaddrMenuModel {
             isSessionEnding = false
         }
         var shouldScheduleReconnect = false
+        var shouldNotifyStatusBar = true
         let resultingStatusGeneration = withStatusPublicationGeneration(
             sessionStatusGeneration,
             allowsAuthoritativePublication: isSessionEnding
@@ -1655,8 +1864,11 @@ public final class PaddrMenuModel {
                 isRunning = false
                 if isEnabled { publishStatus(.waitingForNeutral) }
             case let .batteryUpdated(battery):
+                let changed = batteryStatus != battery
                 batteryStatus = battery
+                shouldNotifyStatusBar = changed
             case let .sensorsUpdated(sensors):
+                shouldNotifyStatusBar = false
                 guard controllerConnected else { break }
                 sensorStatus = sensors
             case .outputArmed:
@@ -1678,6 +1890,7 @@ public final class PaddrMenuModel {
                     publishStatus(.off)
                 }
             case let .progress(summary):
+                shouldNotifyStatusBar = false
                 update(summary)
             case let .controllerLost(summary):
                 update(summary)
@@ -1754,7 +1967,9 @@ public final class PaddrMenuModel {
                 statusGeneration: resultingStatusGeneration
             )
         }
-        statusDidChange?()
+        if shouldNotifyStatusBar {
+            statusDidChange?()
+        }
         return resultingStatusGeneration
     }
 
@@ -1795,18 +2010,23 @@ public final class PaddrMenuModel {
             && reconnectStatusGeneration == currentStatusGeneration
             ? reconnectStatusGeneration
             : nil
+        let priorLifecycleStatusGeneration = lifecycleStatusGeneration == currentStatusGeneration
+            ? lifecycleStatusGeneration
+            : nil
         operation()
         synchronizeOperationalStatusOwners(
             sessionID: identifier,
             sessionStatusGeneration: priorSessionStatusGeneration,
-            reconnectStatusGeneration: priorReconnectStatusGeneration
+            reconnectStatusGeneration: priorReconnectStatusGeneration,
+            lifecycleStatusGeneration: priorLifecycleStatusGeneration
         )
     }
 
     private func synchronizeOperationalStatusOwners(
         sessionID identifier: UUID?,
         sessionStatusGeneration priorSessionStatusGeneration: UInt64?,
-        reconnectStatusGeneration priorReconnectStatusGeneration: UInt64?
+        reconnectStatusGeneration priorReconnectStatusGeneration: UInt64?,
+        lifecycleStatusGeneration priorLifecycleStatusGeneration: UInt64?
     ) {
         if let identifier,
            let priorSessionStatusGeneration,
@@ -1818,6 +2038,10 @@ public final class PaddrMenuModel {
            let priorReconnectStatusGeneration,
            reconnectStatusGeneration == priorReconnectStatusGeneration {
             reconnectStatusGeneration = currentStatusGeneration
+        }
+        if let priorLifecycleStatusGeneration,
+           lifecycleStatusGeneration == priorLifecycleStatusGeneration {
+            lifecycleStatusGeneration = currentStatusGeneration
         }
     }
 
@@ -1843,6 +2067,11 @@ public final class PaddrMenuModel {
             statusGeneration &+= 1
         }
         status = newStatus
+        if case .failure(.configurationConflict) = newStatus {
+            conflictRecoveryPending = true
+        } else if newStatus == .configurationSaved {
+            conflictRecoveryPending = false
+        }
     }
 
     @discardableResult
@@ -1965,6 +2194,7 @@ public final class PaddrMenuModel {
     private func reconcileConfigurationCommit(operation: UInt64) {
         guard case let .committed(commit) = configurationTaskOutcomes[operation] else { return }
         publishProfileDocument(commit.document)
+        conflictRecoveryPending = false
         if let committedConfiguration = commit.savedConfiguration {
             savedConfiguration = committedConfiguration
             if commit.replacesDraft || commit.publishDraftRevision == draftRevision {
@@ -1990,6 +2220,17 @@ public final class PaddrMenuModel {
         outputGate.snapshot
     }
     #endif
+
+    private var canPublishSupersededConflictNotice: Bool {
+        status.messageState == nil && status != .releasingOutputs && status != .stopped
+    }
+
+    @discardableResult
+    private func recordStorageConflictIfNeeded(_ failure: MenuFailure) -> Bool {
+        guard case .configurationConflict = failure else { return false }
+        conflictRecoveryPending = true
+        return true
+    }
 
     private func isCurrent(_ operation: UInt64) -> Bool {
         !Task.isCancelled && terminationState == .idle && lifecycleEpoch == operation

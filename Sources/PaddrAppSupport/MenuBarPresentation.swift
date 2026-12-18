@@ -98,3 +98,30 @@ public struct MenuBarPresentation: Equatable, Sendable {
         )
     }
 }
+
+/// Tracks the last applied menu-bar icon presentation and whether the status menu
+/// is currently open so background updates do not rebuild icons or closed menus.
+public struct MenuBarUpdateState: Equatable, Sendable {
+    public private(set) var lastIconPresentation: MenuBarPresentation?
+    public private(set) var isMenuOpen = false
+
+    public init() {}
+
+    public mutating func update(
+        for presentation: MenuBarPresentation
+    ) -> (shouldUpdateIcon: Bool, shouldRebuildMenu: Bool) {
+        let shouldUpdateIcon = presentation != lastIconPresentation
+        if shouldUpdateIcon {
+            lastIconPresentation = presentation
+        }
+        return (shouldUpdateIcon, isMenuOpen)
+    }
+
+    public mutating func menuWillOpen() {
+        isMenuOpen = true
+    }
+
+    public mutating func menuDidClose() {
+        isMenuOpen = false
+    }
+}

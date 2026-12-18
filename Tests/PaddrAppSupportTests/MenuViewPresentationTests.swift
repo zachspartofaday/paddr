@@ -3,6 +3,7 @@ import PaddrAppSupport
 import PaddrCore
 @testable import PaddrMenu
 import SwiftUI
+import Synchronization
 import XCTest
 
 @MainActor
@@ -286,6 +287,87 @@ final class MenuViewPresentationTests: XCTestCase {
         try choose("Rename Profile", in: window)
         await settle(window)
         XCTAssertNotNil(window.attachedSheet, "Control: an enabled command runs")
+    }
+
+    func testApplyBarShowsConflictRecoveryActionsAndConfirmsBeforeDiscardingDraft() async throws {
+        var initialDocument = ConfigurationProfileDocument.default
+        let editable = try initialDocument.createProfile(named: "Editable")
+        try initialDocument.activateProfile(id: editable.id)
+
+        var externalDocument = initialDocument
+        var externalConfig = editable.configuration
+        externalConfig.left.sensitivity = 14
+        try externalDocument.replaceConfiguration(for: editable.id, with: externalConfig)
+
+        let loadCount = Mutex(0)
+        let firstLoad = initialDocument
+        let reloadedLoad = externalDocument
+        let model = PaddrMenuModel(dependencies: MenuDependencies(
+            session: InertSession(),
+            loadProfiles: {
+                let call = loadCount.withLock { value in
+                    value += 1
+                    return value
+                }
+                return ConfigurationProfileLoadResult(document: call == 1 ? firstLoad : reloadedLoad)
+            },
+            saveProfiles: { _ in
+                throw PaddrError.configurationConflict("The profiles file changed on disk.")
+            },
+            probeReceiver: { nil },
+            accessibilityTrusted: { _ in true },
+            openPrivacySettings: { _ in },
+            sleep: { duration in try await Task.sleep(for: duration) },
+            reconnectDelay: { _ in throw CancellationError() }
+        ))
+        let didInitialize = await waitUntil { model.isInitialized }
+        XCTAssertTrue(didInitialize)
+
+        let window = PaddrFamilyWindowChrome.makeConfigurationWindow(
+            rootView: ConfigurationView(model: model)
+                .environment(\.accessibilityEnabled, true)
+        )
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        await settle(window)
+
+        model.configuration.left.sensitivity = 9
+        model.saveAndApply()
+        let conflicted = await waitUntil { model.hasStorageConflict }
+        XCTAssertTrue(conflicted)
+        await settle(window)
+
+        let contentView = try XCTUnwrap(window.contentView)
+        let exportButton = try XCTUnwrap(
+            accessibilityElement(in: contentView, identifier: "paddr.conflict.export-draft")
+        )
+        let reloadButton = try XCTUnwrap(
+            accessibilityElement(in: contentView, identifier: "paddr.conflict.reload-profiles")
+        )
+        XCTAssertEqual(exportButton.isAccessibilityEnabled?(), true)
+        XCTAssertEqual(reloadButton.isAccessibilityEnabled?(), true)
+
+        XCTAssertEqual(reloadButton.accessibilityPerformPress?(), true)
+        await settle(window)
+        XCTAssertEqual(sheetButtons(of: window).map(\.title), ["Reload Profiles", "Cancel"])
+        try XCTUnwrap(sheetButtons(of: window).first { $0.title == "Cancel" }).performClick(nil)
+        await settle(window)
+        XCTAssertEqual(model.configuration.left.sensitivity, 9, "Cancelling keeps the unsaved draft")
+        XCTAssertTrue(model.hasStorageConflict)
+
+        let reloadButtonAgain = try XCTUnwrap(
+            accessibilityElement(in: contentView, identifier: "paddr.conflict.reload-profiles")
+        )
+        XCTAssertEqual(reloadButtonAgain.accessibilityPerformPress?(), true)
+        await settle(window)
+        try XCTUnwrap(sheetButtons(of: window).first { $0.title == "Reload Profiles" }).performClick(nil)
+        let reloaded = await waitUntil { !model.hasStorageConflict && !model.hasUnsavedChanges }
+        XCTAssertTrue(reloaded)
+        await settle(window)
+
+        XCTAssertEqual(model.configuration.left.sensitivity, 14)
+        XCTAssertNil(accessibilityElement(in: contentView, identifier: "paddr.conflict.export-draft"))
+        XCTAssertNil(accessibilityElement(in: contentView, identifier: "paddr.conflict.reload-profiles"))
     }
 
     func testToolbarKeepsEveryControlVisibleAtTheMinimumWidthAndSavesWithCommandS() async throws {

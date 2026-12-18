@@ -6,6 +6,7 @@ public enum MenuFailure: Equatable, Sendable {
     case configurationLoad(diagnostic: String)
     case configurationInvalid(diagnostic: String)
     case configurationSave(diagnostic: String)
+    case configurationConflict(diagnostic: String)
     case profileInvalid(diagnostic: String)
     case profileSave(diagnostic: String)
     case output(diagnostic: String)
@@ -24,6 +25,8 @@ public enum MenuFailure: Equatable, Sendable {
             LocalizedStringResource("Some settings are invalid. Review the values, then choose Save & Apply again.")
         case .configurationSave:
             LocalizedStringResource("Settings couldn’t be saved. Your edits are still available. Try saving again.")
+        case .configurationConflict:
+            LocalizedStringResource("Profiles changed in another app or CLI process. Your draft is still here—export your draft, reload the saved profiles, or keep editing.")
         case .profileInvalid:
             LocalizedStringResource("Profile change couldn’t be completed. Review the profile details, then try again.")
         case .profileSave:
@@ -45,6 +48,7 @@ public enum MenuFailure: Equatable, Sendable {
              let .configurationLoad(diagnostic),
              let .configurationInvalid(diagnostic),
              let .configurationSave(diagnostic),
+             let .configurationConflict(diagnostic),
              let .profileInvalid(diagnostic),
              let .profileSave(diagnostic),
              let .output(diagnostic),

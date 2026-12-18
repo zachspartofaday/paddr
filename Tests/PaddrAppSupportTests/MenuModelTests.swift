@@ -5013,6 +5013,603 @@ final class MenuModelTests: XCTestCase {
         }
     }
 
+    func testProgressAndSensorEventsProduceZeroStatusBarCallbacksWhileCountersStayAccurate() async {
+        let state = readyState(receiver: "Valve 0x28DE:0x1304")
+        let session = ManualEventSession()
+        let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+        await waitUntil(model: model) { model.isInitialized && model.receiverDescription != nil }
+        await waitUntil(model: model) { await session.startCount == 1 }
+        await session.send(.waitingForController("Valve 0x28DE:0x1304"))
+        await session.send(.controllerConnected)
+        await waitUntil(model: model) { model.controllerConnected }
+
+        var callbacks = 0
+        model.statusDidChange = { callbacks += 1 }
+
+        for index in 1 ... 25 {
+            await session.send(.progress(.init(reportCount: index * 100, actionCount: index * 3)))
+            await session.send(.sensorsUpdated(.init(
+                grips: .init(leftTouched: index.isMultiple(of: 2), rightTouched: false),
+                motionAvailable: true,
+                gyroStatus: .off
+            )))
+        }
+        await waitUntil(model: model) {
+            model.reportCount == 2500
+                && model.actionCount == 75
+                && model.sensorStatus?.motionAvailable == true
+        }
+        XCTAssertEqual(callbacks, 0, "Progress and sensor telemetry must not rebuild the status bar or menu")
+
+        // Battery change triggers once; an identical repeat battery report triggers zero callbacks.
+        await session.send(.batteryUpdated(.init(chargeState: .discharging, percentage: 80)))
+        await waitUntil(model: model) { model.batteryStatus?.percentage == 80 }
+        XCTAssertEqual(callbacks, 1)
+
+        await session.send(.batteryUpdated(.init(chargeState: .discharging, percentage: 80)))
+        await session.send(.progress(.init(reportCount: 2600, actionCount: 78)))
+        await waitUntil(model: model) { model.reportCount == 2600 }
+        XCTAssertEqual(callbacks, 1)
+        model.statusDidChange = nil
+    }
+
+    func testMenuBarUpdateStateSkipsUnchangedIconAndClosedMenuRebuilds() {
+        var state = MenuBarUpdateState()
+        let idle = MenuBarPresentation(
+            output: .idle,
+            controllerConnected: true,
+            puckConnected: true,
+            profileName: "Default"
+        )
+        let active = MenuBarPresentation(
+            output: .active,
+            controllerConnected: true,
+            puckConnected: true,
+            profileName: "Default"
+        )
+
+        let first = state.update(for: idle)
+        XCTAssertTrue(first.shouldUpdateIcon)
+        XCTAssertFalse(first.shouldRebuildMenu)
+
+        let repeated = state.update(for: idle)
+        XCTAssertFalse(repeated.shouldUpdateIcon)
+        XCTAssertFalse(repeated.shouldRebuildMenu)
+
+        let changedWhileClosed = state.update(for: active)
+        XCTAssertTrue(changedWhileClosed.shouldUpdateIcon)
+        XCTAssertFalse(changedWhileClosed.shouldRebuildMenu)
+
+        state.menuWillOpen()
+        let unchangedWhileOpen = state.update(for: active)
+        XCTAssertFalse(unchangedWhileOpen.shouldUpdateIcon)
+        XCTAssertTrue(unchangedWhileOpen.shouldRebuildMenu)
+
+        state.menuDidClose()
+        let afterClose = state.update(for: active)
+        XCTAssertFalse(afterClose.shouldUpdateIcon)
+        XCTAssertFalse(afterClose.shouldRebuildMenu)
+    }
+
+    func testExternalProfileConflictOffersDraftExportAndConfirmedReloadWithoutOverwritingDisk() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("paddr-conflict-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let storeURL = directory.appendingPathComponent("profiles.json")
+        let exportURL = directory.appendingPathComponent("draft-export.json")
+        let client = ConfigurationProfileStoreClient(url: storeURL)
+
+        var initialDoc = ConfigurationProfileDocument.default
+        var initialConfig = PaddrConfiguration.default
+        initialConfig.left.sensitivity = 2
+        let editable = try initialDoc.createProfile(named: "Work", configuration: initialConfig)
+        initialDoc.activeProfileID = editable.id
+        try ConfigurationProfileStore.save(initialDoc, to: storeURL)
+
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: MenuDependencies(
+            session: session,
+            loadProfiles: { try client.load() },
+            saveProfiles: { try client.save($0) },
+            sharedProfileStoreURL: storeURL,
+            probeReceiver: { "Valve 0x28DE:0x1304" },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+
+        // External process modifies the shared profile file on disk.
+        var externalDoc = initialDoc
+        var externalConfig = initialConfig
+        externalConfig.left.sensitivity = 9
+        try externalDoc.replaceConfiguration(for: editable.id, with: externalConfig)
+        try ConfigurationProfileStore.save(externalDoc, to: storeURL)
+
+        // User edits local draft to 4 and attempts Save & Apply -> conflict detected!
+        model.configuration.left.sensitivity = 4
+        model.saveAndApply()
+        await waitUntil(model: model) { model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+
+        XCTAssertEqual(model.configuration.left.sensitivity, 4, "Conflict must preserve unsaved draft")
+        XCTAssertTrue(model.canRecoverFromConflict)
+
+        // External file was NOT overwritten.
+        let diskBeforeRecovery = try ConfigurationProfileStore.load(from: storeURL).document
+        XCTAssertEqual(diskBeforeRecovery.activeProfile?.configuration.left.sensitivity, 9)
+
+        // Exporting directly to the shared store, a relative path alias, a symlink, or a hard link
+        // is rejected without overwriting the external writer's changes.
+        let relativeStoreURL = directory.appendingPathComponent("subdir/../profiles.json")
+        let symlinkURL = directory.appendingPathComponent("profiles-link.json")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: storeURL)
+        let hardLinkURL = directory.appendingPathComponent("profiles-hardlink.json")
+        try FileManager.default.linkItem(at: storeURL, to: hardLinkURL)
+
+        for forbiddenURL in [storeURL, relativeStoreURL, symlinkURL, hardLinkURL] {
+            let rejected = await model.exportDraft(to: forbiddenURL)
+            XCTAssertNotNil(rejected, "Exporting over \(forbiddenURL.lastPathComponent) must be rejected")
+        }
+        let diskAfterRejectedExports = try ConfigurationProfileStore.load(from: storeURL).document
+        XCTAssertEqual(diskAfterRejectedExports.activeProfile?.configuration.left.sensitivity, 9)
+
+        // Export draft saves a separate copy with sensitivity 4 without touching the shared file.
+        let exportError = await model.exportDraft(to: exportURL)
+        XCTAssertNil(exportError)
+        let exportedDoc = try ConfigurationProfileStore.load(from: exportURL).document
+        XCTAssertEqual(exportedDoc.activeProfile?.configuration.left.sensitivity, 4)
+        let diskAfterExport = try ConfigurationProfileStore.load(from: storeURL).document
+        XCTAssertEqual(diskAfterExport.activeProfile?.configuration.left.sensitivity, 9)
+
+        // Unconfirmed reload is refused while draft has unsaved changes.
+        XCTAssertFalse(model.reloadProfilesFromDisk(discardChanges: false))
+        XCTAssertEqual(model.configuration.left.sensitivity, 4)
+
+        // Confirmed reload loads external disk changes (9), clears conflict, and restarts worker.
+        XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+        await waitUntil(model: model) {
+            !model.hasStorageConflict
+                && !model.hasPendingConfigurationPersistence
+                && model.savedConfiguration.left.sensitivity == 9
+                && model.configuration.left.sensitivity == 9
+        }
+        await waitUntil(model: model) {
+            await session.startedConfigurations.last?.left.sensitivity == 9
+        }
+        XCTAssertFalse(model.hasUnsavedChanges)
+    }
+
+    func testConflictReloadFailureWhileEnabledDisablesOutputAndPublishesLoadFailure() async throws {
+        var initialDoc = ConfigurationProfileDocument.default
+        let editable = try initialDoc.createProfile(named: "Editable")
+        try initialDoc.activateProfile(id: editable.id)
+
+        var repairedDoc = initialDoc
+        var repairedConfig = editable.configuration
+        repairedConfig.left.sensitivity = 11
+        try repairedDoc.replaceConfiguration(for: editable.id, with: repairedConfig)
+
+        let loadAttempts = Mutex(0)
+        let loadedDoc = initialDoc
+        let finalDoc = repairedDoc
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: MenuDependencies(
+            session: session,
+            loadProfiles: {
+                let attempt = loadAttempts.withLock { count in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 {
+                    return ConfigurationProfileLoadResult(document: loadedDoc)
+                }
+                if attempt == 2 {
+                    throw PaddrError.configuration("Corrupted external profiles JSON")
+                }
+                return ConfigurationProfileLoadResult(document: finalDoc)
+            },
+            saveProfiles: { _ in
+                throw PaddrError.configurationConflict("The profiles file changed on disk.")
+            },
+            probeReceiver: { "Valve 0x28DE:0x1304" },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+
+        model.configuration.left.sensitivity = 4
+        model.saveAndApply()
+        await waitUntil(model: model) { model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+
+        XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+        await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+
+        XCTAssertFalse(model.isEnabled, "Failed reload after stopping output must not leave output enabled")
+        guard case let .failure(.configurationLoad(diagnostic)) = model.status else {
+            return XCTFail("Expected configurationLoad failure, got \(model.status)")
+        }
+        XCTAssertTrue(diagnostic.contains("Corrupted external profiles JSON"))
+        XCTAssertNotEqual(model.status, .releasingOutputs)
+        XCTAssertTrue(
+            model.hasStorageConflict,
+            "Recovery actions must remain available after a failed conflict reload"
+        )
+        XCTAssertTrue(model.canRecoverFromConflict)
+
+        // Once the external file is repaired, retrying reload succeeds and clears conflict recovery.
+        XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+        await waitUntil(model: model) { !model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+        XCTAssertEqual(model.savedConfiguration.left.sensitivity, 11)
+        XCTAssertEqual(model.configuration.left.sensitivity, 11)
+        XCTAssertFalse(model.hasUnsavedChanges)
+    }
+
+    func testDraftEditDuringInFlightLifecycleStartPreservesOperationalStatusAuthority() async throws {
+        var initialDoc = ConfigurationProfileDocument.default
+        let editable = try initialDoc.createProfile(named: "Editable")
+        try initialDoc.activateProfile(id: editable.id)
+        let loadedDoc = initialDoc
+
+        let probeGate = BoundedTestGate()
+        let probeCalls = Mutex(0)
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: MenuDependencies(
+            session: session,
+            loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+            saveProfiles: { _ in },
+            probeReceiver: {
+                let call = probeCalls.withLock { count in
+                    count += 1
+                    return count
+                }
+                if call == 2 {
+                    probeGate.wait()
+                }
+                return "Valve 0x28DE:0x1304"
+            },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+        defer { probeGate.signal() }
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+
+        // Save & Apply while enabled stops the old session and runs startLifecycle -> probe #2.
+        model.configuration.left.sensitivity = 6
+        model.saveAndApply()
+        await waitUntil { probeCalls.withLock { $0 >= 2 } }
+
+        // Edit the draft while start() is suspended with lifecycleStatusGeneration active.
+        model.configuration.left.sensitivity = 7
+        probeGate.signal()
+
+        await waitUntil { await session.startedConfigurations.last?.left.sensitivity == 6 }
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.isRunning && model.status == .active }
+        XCTAssertEqual(model.status, .active)
+        XCTAssertTrue(model.isRunning)
+    }
+
+    func testMidIOReloadAndSwitchToggleRacesPreserveErrorsAndKeepOutputDisabledOnReloadFailure() async throws {
+        // Path A: reload started while disabled, user enables mid-load, then load fails.
+        do {
+            var initialDoc = ConfigurationProfileDocument.default
+            let editable = try initialDoc.createProfile(named: "Editable")
+            try initialDoc.activateProfile(id: editable.id)
+            let loadedDoc = initialDoc
+
+            let loadGate = BoundedTestGate()
+            let loadCalls = Mutex(0)
+            let recorder = OperationRecorder()
+            let session = RecordingSession(recorder: recorder)
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: {
+                    let call = loadCalls.withLock { count in
+                        count += 1
+                        return count
+                    }
+                    if call == 1 { return ConfigurationProfileLoadResult(document: loadedDoc) }
+                    loadGate.wait()
+                    throw PaddrError.configuration("Broken reload JSON")
+                },
+                saveProfiles: { _ in
+                    throw PaddrError.configurationConflict("Changed on disk")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { loadGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await waitUntil(model: model) { model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+
+            XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+            await waitUntil { loadCalls.withLock { $0 >= 2 } }
+
+            // User enables output mid-reload while loadProfiles is blocked.
+            model.isEnabled = true
+            loadGate.signal()
+
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertFalse(model.isEnabled, "Failed reload must not let mid-load enable arm output")
+            guard case let .failure(.configurationLoad(diagnostic)) = model.status else {
+                return XCTFail("Expected configurationLoad failure, got \(model.status)")
+            }
+            XCTAssertTrue(diagnostic.contains("Broken reload JSON"))
+            XCTAssertTrue(model.hasStorageConflict)
+        }
+
+        // Path B: profile switch started while enabled, user disables mid-save, then save conflicts.
+        do {
+            let (document, _, second) = try twoProfileDocument()
+            let loadedDoc = document
+            let saveGate = BoundedTestGate()
+            let saveStarted = Mutex(false)
+            let recorder = OperationRecorder()
+            let session = RecordingSession(recorder: recorder)
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    saveStarted.withLock { $0 = true }
+                    saveGate.wait()
+                    throw PaddrError.configurationConflict("Concurrent profile switch conflict")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { saveGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.isEnabled = true
+            await session.sendNeutralReport()
+            await waitUntil(model: model) { model.status == .active }
+
+            XCTAssertEqual(model.requestProfileSelection(id: second.id, source: .configurationWindow), .accepted)
+            await waitUntil { saveStarted.withLock { $0 } }
+
+            // User disables output while saveProfiles is in flight.
+            model.isEnabled = false
+            saveGate.signal()
+
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertFalse(model.isEnabled)
+            XCTAssertTrue(model.hasStorageConflict, "Conflict must not be swallowed when disabled mid-save")
+            guard case .failure(.configurationConflict) = model.status else {
+                return XCTFail("Expected configurationConflict failure, got \(model.status)")
+            }
+        }
+    }
+
+    func testDraftEditDuringInFlightSavePreservesStorageConflictAndNotice() async throws {
+        // Path A: editing the draft while saveAndApply is in flight must preserve both
+        // hasStorageConflict and the conflict notice when no newer error superseded status.
+        do {
+            let (document, _, _) = try twoProfileDocument()
+            let loadedDoc = document
+            let saveGate = BoundedTestGate()
+            let saveStarted = Mutex(false)
+            let session = RecordingSession(recorder: OperationRecorder())
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    saveStarted.withLock { $0 = true }
+                    saveGate.wait()
+                    throw PaddrError.configurationConflict("External conflict during save")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { saveGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await waitUntil { saveStarted.withLock { $0 } }
+
+            // User keeps editing the draft while the save is in flight.
+            model.configuration.left.sensitivity = 5
+            saveGate.signal()
+
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertTrue(model.hasStorageConflict, "Conflict must persist after mid-save draft edit")
+            guard case .failure(.configurationConflict) = model.status else {
+                return XCTFail("Expected configurationConflict notice, got \(model.status)")
+            }
+            XCTAssertEqual(model.configuration.left.sensitivity, 5)
+        }
+
+        // Path B: editing the draft while a document-only profile rename save is in flight
+        // must also retain hasStorageConflict and surface the conflict notice.
+        do {
+            let (document, _, second) = try twoProfileDocument()
+            let loadedDoc = document
+            let saveGate = BoundedTestGate()
+            let saveStarted = Mutex(false)
+            let session = RecordingSession(recorder: OperationRecorder())
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    saveStarted.withLock { $0 = true }
+                    saveGate.wait()
+                    throw PaddrError.configurationConflict("External conflict during rename")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { saveGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            XCTAssertTrue(model.renameProfile(id: second.id, to: "Renamed"))
+            await waitUntil { saveStarted.withLock { $0 } }
+
+            model.configuration.left.sensitivity = 6
+            saveGate.signal()
+
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertTrue(model.hasStorageConflict, "Document-only save conflict must persist after draft edit")
+            guard case .failure(.configurationConflict) = model.status else {
+                return XCTFail("Expected configurationConflict notice, got \(model.status)")
+            }
+        }
+
+        // Path C: if a newer validation failure already occupies status, keep the newer
+        // validation message visible while still exposing hasStorageConflict recovery.
+        do {
+            let (document, _, _) = try twoProfileDocument()
+            let loadedDoc = document
+            let saveGate = BoundedTestGate()
+            let saveStarted = Mutex(false)
+            let session = RecordingSession(recorder: OperationRecorder())
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    saveStarted.withLock { $0 = true }
+                    saveGate.wait()
+                    throw PaddrError.configurationConflict("Conflict under newer invalid draft")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+            defer { saveGate.signal() }
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await waitUntil { saveStarted.withLock { $0 } }
+
+            model.configuration.left.sensitivity = 21
+            model.saveAndApply()
+            guard case .failure(.configurationInvalid) = model.status else {
+                return XCTFail("Expected newer validation failure")
+            }
+
+            saveGate.signal()
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            XCTAssertTrue(model.hasStorageConflict)
+            guard case .failure(.configurationInvalid) = model.status else {
+                return XCTFail("Expected newer validation failure to remain visible, got \(model.status)")
+            }
+        }
+    }
+
+    func testReloadFailedStopRestartsReleaseRetryAndDeniedInputMonitoringAvoidsSessionChurn() async throws {
+        // M1(a)+(b): reloadProfilesFromDisk encountering a .failed stop outcome must keep
+        // readiness Releasing, avoid stranding lifecycleTask/isSearchingForPuck, and restart
+        // lifecycle so TrackpadSession retries releasing held outputs.
+        do {
+            let (document, _, _) = try twoProfileDocument()
+            let loadedDoc = document
+            let session = GatedSession()
+            let model = PaddrMenuModel(dependencies: MenuDependencies(
+                session: session,
+                loadProfiles: { ConfigurationProfileLoadResult(document: loadedDoc) },
+                saveProfiles: { _ in
+                    throw PaddrError.configurationConflict("Changed on disk")
+                },
+                probeReceiver: { "Valve 0x28DE:0x1304" },
+                accessibilityTrusted: { _ in true },
+                inputMonitoringAccess: { _ in .granted },
+                openPrivacySettings: { _ in },
+                sleep: { _ in throw CancellationError() }
+            ))
+
+            await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+            model.isEnabled = true
+            await session.armOutput()
+            await waitUntil(model: model) { model.status == .active }
+
+            model.configuration.left.sensitivity = 4
+            model.saveAndApply()
+            await waitUntil(model: model) { model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+
+            let startsBeforeReload = await session.startCount
+            await session.setStopOutcome(.failed("Could not release held outputs"))
+            XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+            await waitUntil(model: model) { !model.hasPendingConfigurationPersistence }
+            await waitUntil(model: model) { await session.startCount == startsBeforeReload + 1 }
+
+            XCTAssertFalse(model.isEnabled)
+            XCTAssertEqual(model.readiness.output, .releasing)
+            guard case .failure(.output) = model.status else {
+                return XCTFail("Expected output failure after failed reload stop, got \(model.status)")
+            }
+        }
+
+        // L4: when read-only IORegistry probe finds the puck while Input Monitoring is denied,
+        // Paddr reports the puck as connected without launching doomed live HID sessions every second.
+        do {
+            let state = ModelDependencyState()
+            state.receiver = "Valve 0x28DE:0x1304"
+            state.accessibilityGranted = true
+            state.inputMonitoringAccess = .denied
+            let reconnectGate = ManualSleeper()
+            let session = GatedSession()
+            let model = PaddrMenuModel(dependencies: dependencies(
+                state: state,
+                session: session,
+                reconnectSleeper: reconnectGate
+            ))
+
+            await waitUntil(model: model) { model.isInitialized }
+            await reconnectGate.waitUntilStarted()
+
+            XCTAssertEqual(model.receiverDescription, "Valve 0x28DE:0x1304")
+            XCTAssertFalse(model.inputMonitoringGranted)
+            let deniedStartCount = await session.startCount
+            XCTAssertEqual(deniedStartCount, 0, "Must not churn live HID sessions while Input Monitoring is denied")
+
+            // Once Input Monitoring is granted, the next reconnect tick starts the session cleanly.
+            state.inputMonitoringAccess = .granted
+            reconnectGate.wake()
+            await waitUntil(model: model) { await session.startCount == 1 }
+            XCTAssertTrue(model.inputMonitoringGranted)
+        }
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,

@@ -1,5 +1,7 @@
+import AppKit
 import PaddrAppSupport
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum PaddrStatusKind: String, CaseIterable, Identifiable {
     case access
@@ -22,6 +24,8 @@ struct ApplyBarView: View {
     @State private var availableWidth: CGFloat = 0
     @State private var showsConnectionDetails = false
     @State private var showsPermissionSetup = false
+    @State private var showsConflictReloadConfirmation = false
+    @State private var exportFailureMessage: String?
     @State private var revealedTransitionGuidance: PaddrReadinessNextAction?
 
     var outputValue: LocalizedStringResource {
@@ -141,6 +145,7 @@ struct ApplyBarView: View {
                     VStack(alignment: .leading, spacing: PaddrStyle.Spacing.s2) {
                         hardwareSummary
                         if showsStatusMessage { statusMessage }
+                        if model.hasStorageConflict { conflictRecoveryActions }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -194,6 +199,25 @@ struct ApplyBarView: View {
             availableWidth = width
         }
         .sheet(isPresented: $showsPermissionSetup) { PermissionSetupView(model: model) }
+        .alert("Reload saved profiles?", isPresented: $showsConflictReloadConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reload Profiles", role: .destructive) {
+                _ = model.reloadProfilesFromDisk(discardChanges: true)
+            }
+        } message: {
+            Text("Reloading discards your unsaved draft and loads the profiles saved on disk. Export your draft first if you want a copy.")
+        }
+        .alert(
+            "Draft export failed",
+            isPresented: Binding(
+                get: { exportFailureMessage != nil },
+                set: { if !$0 { exportFailureMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) { exportFailureMessage = nil }
+        } message: {
+            Text(exportFailureMessage ?? "")
+        }
         .task(id: pendingTransitionGuidance) {
             revealedTransitionGuidance = nil
             guard let guidance = pendingTransitionGuidance else { return }
@@ -351,6 +375,42 @@ struct ApplyBarView: View {
             .paddrActionButton(.secondary)
             .fixedSize()
             .help("Refresh controller and permission status")
+    }
+
+    private var conflictRecoveryActions: some View {
+        PaddrWrappingHStack(horizontalSpacing: PaddrStyle.Spacing.s2, verticalSpacing: PaddrStyle.Spacing.s2) {
+            Button("Export Draft…") { presentDraftExportPanel() }
+                .paddrActionButton(.secondary)
+                .fixedSize()
+                .disabled(!model.canRecoverFromConflict)
+                .help("Save a separate copy of your draft without overwriting the changed profile file")
+                .paddrAccessibilityID("conflict", "export-draft")
+            Button("Reload Profiles…") {
+                if model.hasUnsavedChanges {
+                    showsConflictReloadConfirmation = true
+                } else {
+                    _ = model.reloadProfilesFromDisk(discardChanges: true)
+                }
+            }
+            .paddrActionButton(.secondary)
+            .fixedSize()
+            .disabled(!model.canRecoverFromConflict)
+            .help("Load the current profiles from disk")
+            .paddrAccessibilityID("conflict", "reload-profiles")
+        }
+    }
+
+    private func presentDraftExportPanel() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Paddr-draft.json"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        Task { @MainActor in
+            if let diagnostic = await model.exportDraft(to: destination) {
+                exportFailureMessage = diagnostic
+            }
+        }
     }
 
     private var connectionDetails: some View {

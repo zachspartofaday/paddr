@@ -31,7 +31,7 @@ final class MenuDependencyTests: XCTestCase {
         model.configuration.left.sensitivity = 7
         model.saveAndApply()
         await waitUntil(model: model) {
-            if case .failure(.configurationSave) = model.status { return true }
+            if case .failure(.configurationConflict) = model.status { return true }
             return false
         }
         XCTAssertTrue(model.hasUnsavedChanges)
@@ -40,7 +40,7 @@ final class MenuDependencyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), externalBytes)
         XCTAssertTrue(model.renameActiveProfile(to: "Renamed draft"))
         await waitUntil(model: model) {
-            if case .failure(.profileSave) = model.status { return true }
+            if case .failure(.configurationConflict) = model.status { return true }
             return false
         }
         XCTAssertEqual(model.profiles.first(where: { $0.id == editable.id })?.name, "Editable")
