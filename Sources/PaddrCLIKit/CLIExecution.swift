@@ -41,6 +41,51 @@ package enum CLIExecution {
         return try result.get()
     }
 
+    /// Formats the diagnostic summary for `--dry-run` using metadata-only device discovery
+    /// without opening any HID device handle or posting output events.
+    package static func dryRunLines(
+        configuration: PaddrConfiguration,
+        inputMonitoringGranted: Bool,
+        accessibilityTrusted: Bool,
+        probeDevice: () -> TritonDeviceSummary?
+    ) throws -> [String] {
+        guard let deviceSummary = probeDevice() else {
+            throw PaddrError.device("No Steam Controller 2 puck interface was found.")
+        }
+        return [
+            "Input monitoring: \(inputMonitoringGranted ? "granted" : "needed to receive puck reports")",
+            "Accessibility: \(accessibilityTrusted ? "granted" : "needed for live output")",
+            "Selected device: \(deviceSummary.description)",
+            "Left pad: \(padSummary(configuration.left))",
+            "Right pad: \(padSummary(configuration.right))",
+            "Rear buttons: " + RearButton.allCases.map {
+                "\($0.rawValue.uppercased())=\(configuration.rearButtons[$0] ?? "none")"
+            }.joined(separator: ", "),
+            "Gyro mouse: \(configuration.gyro.enabled ? "on" : "off"), "
+                + "activation \(configuration.gyro.activation.rawValue), "
+                + "\(configuration.gyro.sensitivity) points/degree, "
+                + "holding angle \(configuration.gyro.holdingAngleDegrees)°, "
+                + "horizontal gain \(configuration.gyro.horizontalScale)×, "
+                + "horizontal \(configuration.gyro.horizontalUsesTilt ? "tilt" : "turn")",
+            "Grip touch: left=\(configuration.gripTouch.left ?? "none"), "
+                + "right=\(configuration.gripTouch.right ?? "none")",
+            "Controller feature reports: unavailable by design",
+            "Dry run complete: HID was not opened and no CGEvents were posted.",
+        ]
+    }
+
+    package static func padSummary(_ configuration: PadConfiguration) -> String {
+        "\(configuration.mode.rawValue), pointer sensitivity \(configuration.sensitivity), "
+            + "pointer acceleration \(configuration.mouseAccelerationEnabled ? "on" : "off") at \(configuration.mouseAcceleration), pointer smoothing "
+            + "\(configuration.pointerSmoothingEnabled ? "on" : "off") at "
+            + "\(configuration.pointerSmoothingStrength), scroll sensitivity "
+            + "\(configuration.scrollSensitivity), center tap tracking "
+            + "\(configuration.centerTapTrackingMode.rawValue), tap "
+            + "\(configuration.tapKey ?? "none"), tap stabilization "
+            + "\(configuration.tapStabilizationEnabled ? "on" : "off") at "
+            + "\(configuration.tapStabilizationThresholdPoints) points"
+    }
+
     private static func liveRuntime(
         configuration: PaddrConfiguration,
         observeOnly: Bool,

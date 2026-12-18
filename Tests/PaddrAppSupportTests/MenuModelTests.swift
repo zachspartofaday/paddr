@@ -5013,6 +5013,165 @@ final class MenuModelTests: XCTestCase {
         }
     }
 
+    func testProgressAndSensorEventsProduceZeroStatusBarCallbacksWhileCountersStayAccurate() async {
+        let state = readyState(receiver: "Valve 0x28DE:0x1304")
+        let session = ManualEventSession()
+        let model = PaddrMenuModel(dependencies: dependencies(state: state, session: session))
+
+        await waitUntil(model: model) { model.isInitialized && model.receiverDescription != nil }
+        await waitUntil(model: model) { await session.startCount == 1 }
+        await session.send(.waitingForController("Valve 0x28DE:0x1304"))
+        await session.send(.controllerConnected)
+        await waitUntil(model: model) { model.controllerConnected }
+
+        var callbacks = 0
+        model.statusDidChange = { callbacks += 1 }
+
+        for index in 1 ... 25 {
+            await session.send(.progress(.init(reportCount: index * 100, actionCount: index * 3)))
+            await session.send(.sensorsUpdated(.init(
+                grips: .init(leftTouched: index.isMultiple(of: 2), rightTouched: false),
+                motionAvailable: true,
+                gyroStatus: .off
+            )))
+        }
+        await waitUntil(model: model) {
+            model.reportCount == 2500
+                && model.actionCount == 75
+                && model.sensorStatus?.motionAvailable == true
+        }
+        XCTAssertEqual(callbacks, 0, "Progress and sensor telemetry must not rebuild the status bar or menu")
+
+        // Battery change triggers once; an identical repeat battery report triggers zero callbacks.
+        await session.send(.batteryUpdated(.init(chargeState: .discharging, percentage: 80)))
+        await waitUntil(model: model) { model.batteryStatus?.percentage == 80 }
+        XCTAssertEqual(callbacks, 1)
+
+        await session.send(.batteryUpdated(.init(chargeState: .discharging, percentage: 80)))
+        await session.send(.progress(.init(reportCount: 2600, actionCount: 78)))
+        await waitUntil(model: model) { model.reportCount == 2600 }
+        XCTAssertEqual(callbacks, 1)
+        model.statusDidChange = nil
+    }
+
+    func testMenuBarUpdateStateSkipsUnchangedIconAndClosedMenuRebuilds() {
+        var state = MenuBarUpdateState()
+        let idle = MenuBarPresentation(
+            output: .idle,
+            controllerConnected: true,
+            puckConnected: true,
+            profileName: "Default"
+        )
+        let active = MenuBarPresentation(
+            output: .active,
+            controllerConnected: true,
+            puckConnected: true,
+            profileName: "Default"
+        )
+
+        let first = state.update(for: idle)
+        XCTAssertTrue(first.shouldUpdateIcon)
+        XCTAssertFalse(first.shouldRebuildMenu)
+
+        let repeated = state.update(for: idle)
+        XCTAssertFalse(repeated.shouldUpdateIcon)
+        XCTAssertFalse(repeated.shouldRebuildMenu)
+
+        let changedWhileClosed = state.update(for: active)
+        XCTAssertTrue(changedWhileClosed.shouldUpdateIcon)
+        XCTAssertFalse(changedWhileClosed.shouldRebuildMenu)
+
+        state.menuWillOpen()
+        let unchangedWhileOpen = state.update(for: active)
+        XCTAssertFalse(unchangedWhileOpen.shouldUpdateIcon)
+        XCTAssertTrue(unchangedWhileOpen.shouldRebuildMenu)
+
+        state.menuDidClose()
+        let afterClose = state.update(for: active)
+        XCTAssertFalse(afterClose.shouldUpdateIcon)
+        XCTAssertFalse(afterClose.shouldRebuildMenu)
+    }
+
+    func testExternalProfileConflictOffersDraftExportAndConfirmedReloadWithoutOverwritingDisk() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("paddr-conflict-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let storeURL = directory.appendingPathComponent("profiles.json")
+        let exportURL = directory.appendingPathComponent("draft-export.json")
+        let client = ConfigurationProfileStoreClient(url: storeURL)
+
+        var initialDoc = ConfigurationProfileDocument.default
+        var initialConfig = PaddrConfiguration.default
+        initialConfig.left.sensitivity = 2
+        let editable = try initialDoc.createProfile(named: "Work", configuration: initialConfig)
+        initialDoc.activeProfileID = editable.id
+        try ConfigurationProfileStore.save(initialDoc, to: storeURL)
+
+        let recorder = OperationRecorder()
+        let session = RecordingSession(recorder: recorder)
+        let model = PaddrMenuModel(dependencies: MenuDependencies(
+            session: session,
+            loadProfiles: { try client.load() },
+            saveProfiles: { try client.save($0) },
+            probeReceiver: { "Valve 0x28DE:0x1304" },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+
+        await waitUntil(model: model) { model.isInitialized && model.controllerConnected }
+        model.isEnabled = true
+        await session.sendNeutralReport()
+        await waitUntil(model: model) { model.status == .active }
+
+        // External process modifies the shared profile file on disk.
+        var externalDoc = initialDoc
+        var externalConfig = initialConfig
+        externalConfig.left.sensitivity = 9
+        try externalDoc.replaceConfiguration(for: editable.id, with: externalConfig)
+        try ConfigurationProfileStore.save(externalDoc, to: storeURL)
+
+        // User edits local draft to 4 and attempts Save & Apply -> conflict detected!
+        model.configuration.left.sensitivity = 4
+        model.saveAndApply()
+        await waitUntil(model: model) { model.hasStorageConflict && !model.hasPendingConfigurationPersistence }
+
+        XCTAssertEqual(model.configuration.left.sensitivity, 4, "Conflict must preserve unsaved draft")
+        XCTAssertTrue(model.canRecoverFromConflict)
+
+        // External file was NOT overwritten.
+        let diskBeforeRecovery = try ConfigurationProfileStore.load(from: storeURL).document
+        XCTAssertEqual(diskBeforeRecovery.activeProfile?.configuration.left.sensitivity, 9)
+
+        // Export draft saves a separate copy with sensitivity 4 without touching the shared file.
+        let exportError = await model.exportDraft(to: exportURL)
+        XCTAssertNil(exportError)
+        let exportedDoc = try ConfigurationProfileStore.load(from: exportURL).document
+        XCTAssertEqual(exportedDoc.activeProfile?.configuration.left.sensitivity, 4)
+        let diskAfterExport = try ConfigurationProfileStore.load(from: storeURL).document
+        XCTAssertEqual(diskAfterExport.activeProfile?.configuration.left.sensitivity, 9)
+
+        // Unconfirmed reload is refused while draft has unsaved changes.
+        XCTAssertFalse(model.reloadProfilesFromDisk(discardChanges: false))
+        XCTAssertEqual(model.configuration.left.sensitivity, 4)
+
+        // Confirmed reload loads external disk changes (9), clears conflict, and restarts worker.
+        XCTAssertTrue(model.reloadProfilesFromDisk(discardChanges: true))
+        await waitUntil(model: model) {
+            !model.hasStorageConflict
+                && !model.hasPendingConfigurationPersistence
+                && model.savedConfiguration.left.sensitivity == 9
+                && model.configuration.left.sensitivity == 9
+        }
+        await waitUntil(model: model) {
+            await session.startedConfigurations.last?.left.sensitivity == 9
+        }
+        XCTAssertFalse(model.hasUnsavedChanges)
+    }
+
     private func twoProfileDocument() throws -> (
         ConfigurationProfileDocument,
         ConfigurationProfile,

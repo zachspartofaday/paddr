@@ -15,6 +15,7 @@ public struct MenuDependencies: Sendable {
         session: any TrackpadSessionControlling,
         loadProfiles: @escaping @Sendable () throws -> ConfigurationProfileLoadResult,
         saveProfiles: @escaping @Sendable (ConfigurationProfileDocument) throws -> Void,
+        exportProfiles: (@Sendable (ConfigurationProfileDocument, URL) throws -> Void)? = nil,
         probeReceiver: @escaping @Sendable () -> String?,
         accessibilityTrusted: @escaping @Sendable (_ prompt: Bool) -> Bool,
         inputMonitoringAccess: (@Sendable (_ requestIfUndetermined: Bool) -> InputMonitoringAccess)? = nil,
@@ -26,6 +27,7 @@ public struct MenuDependencies: Sendable {
         background = BackgroundMenuDependencies(
             loadProfiles: loadProfiles,
             saveProfiles: saveProfiles,
+            exportProfiles: exportProfiles ?? { try ConfigurationProfileStore.save($0, to: $1) },
             probeReceiver: probeReceiver
         )
         self.accessibilityTrusted = accessibilityTrusted
@@ -41,6 +43,10 @@ public struct MenuDependencies: Sendable {
 
     func saveProfiles(_ document: ConfigurationProfileDocument) async throws {
         try await background.saveProfiles(document)
+    }
+
+    func exportProfiles(_ document: ConfigurationProfileDocument, to url: URL) async throws {
+        try await background.exportProfiles(document, to: url)
     }
 
     func probeReceiver() async -> String? {
@@ -70,15 +76,18 @@ public struct MenuDependencies: Sendable {
 private actor BackgroundMenuDependencies {
     private let load: @Sendable () throws -> ConfigurationProfileLoadResult
     private let save: @Sendable (ConfigurationProfileDocument) throws -> Void
+    private let export: @Sendable (ConfigurationProfileDocument, URL) throws -> Void
     private let probe: @Sendable () -> String?
 
     init(
         loadProfiles: @escaping @Sendable () throws -> ConfigurationProfileLoadResult,
         saveProfiles: @escaping @Sendable (ConfigurationProfileDocument) throws -> Void,
+        exportProfiles: @escaping @Sendable (ConfigurationProfileDocument, URL) throws -> Void,
         probeReceiver: @escaping @Sendable () -> String?
     ) {
         load = loadProfiles
         save = saveProfiles
+        export = exportProfiles
         probe = probeReceiver
     }
 
@@ -88,6 +97,10 @@ private actor BackgroundMenuDependencies {
 
     func saveProfiles(_ document: ConfigurationProfileDocument) throws {
         try save(document)
+    }
+
+    func exportProfiles(_ document: ConfigurationProfileDocument, to url: URL) throws {
+        try export(document, url)
     }
 
     func probeReceiver() -> String? {

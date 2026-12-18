@@ -2905,6 +2905,60 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(output.actions.filter { $0 == .key(space, isPressed: false) }.count, 2)
     }
 
+    func testRuntimeReportDispatchLatencyStaysWellWithinRealTimeBudget() throws {
+        let clock = ManualUptimeClock()
+        let output = RecordingOutput()
+        let events = EventRecorder()
+        var configuration = PaddrConfiguration.default
+        configuration.left.mode = .mouse
+        configuration.left.pointerSmoothingEnabled = true
+        configuration.right.mode = .dpad
+        configuration.right.dpadKeys.up = "space"
+        configuration.rearButtons.l4 = "f1"
+        configuration.gripTouch.right = "e"
+
+        var reports: [[UInt8]] = [sensorRuntimeReport(tick: 0)]
+        reports.reserveCapacity(2001)
+        for index in 1 ... 2000 {
+            let x = Int16(((index % 40) - 20) * 120)
+            var bytes = sensorRuntimeReport(
+                tick: UInt32(index * 4000),
+                grips: index.isMultiple(of: 20) ? 0x1000_0000 : 0,
+                gyroY: Int16((index % 5) * 20),
+                padHeld: true
+            )
+            write(x, to: &bytes, at: 18)
+            reports.append(bytes)
+        }
+
+        let latencies = Mutex<[UInt64]>([])
+        let hid = TimedBatchHID(clock: clock, reports: reports) { elapsed in
+            latencies.withLock { $0.append(elapsed) }
+        }
+
+        let result = try TrackpadRuntime.run(
+            configuration: configuration,
+            observeOnly: false,
+            outputGate: OutputGate(enabled: true),
+            stopToken: TrackpadStopToken(),
+            dependencies: TrackpadRuntimeDependencies(
+                openHID: { hid },
+                makeOutput: { output },
+                uptimeNanoseconds: { clock.now }
+            ),
+            onEvent: events.record
+        )
+
+        XCTAssertEqual(result.summary.reportCount, 2001)
+        let sorted = latencies.withLock { $0.sorted() }
+        XCTAssertEqual(sorted.count, 2001)
+        let p95 = sorted[Int(Double(sorted.count) * 0.95)]
+        let p99 = sorted[Int(Double(sorted.count) * 0.99)]
+        // 4 ms report interval budget; per-report mapping + dispatch should stay far below 2 ms even in Debug.
+        XCTAssertLessThan(p95, 2_000_000, "p95 report latency = \(p95) ns")
+        XCTAssertLessThan(p99, 5_000_000, "p99 report latency = \(p99) ns")
+    }
+
     private func run(
         configuration: PaddrConfiguration = .default,
         observeOnly: Bool = false,
@@ -3222,6 +3276,29 @@ private struct UncheckedBatchHID: TrackpadHIDStreaming {
                 onReport: (TrackpadHIDReport) throws -> Void) throws -> TrackpadStreamTermination {
         guard shouldContinue() else { return .stopped }
         for bytes in reports { try onReport(.init(slot: 0, bytes: bytes, timestampNanoseconds: 0)) }
+        return .stopped
+    }
+}
+
+private struct TimedBatchHID: TrackpadHIDStreaming {
+    let clock: ManualUptimeClock
+    let reports: [[UInt8]]
+    let onSampleElapsed: @Sendable (UInt64) -> Void
+    let summaryDescription = "Timed batch fixture"
+
+    func stream(
+        shouldContinue: () -> Bool,
+        onWake: () throws -> Void,
+        onReport: (TrackpadHIDReport) throws -> Void
+    ) throws -> TrackpadStreamTermination {
+        for (index, bytes) in reports.enumerated() {
+            guard shouldContinue() else { return .stopped }
+            let reportTime = UInt64(index) * 4_000_000
+            clock.set(reportTime)
+            let start = DispatchTime.now().uptimeNanoseconds
+            try onReport(.init(slot: 0, bytes: bytes, timestampNanoseconds: reportTime))
+            onSampleElapsed(DispatchTime.now().uptimeNanoseconds &- start)
+        }
         return .stopped
     }
 }

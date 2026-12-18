@@ -266,7 +266,7 @@ public final class ConfigurationProfileStoreClient: Sendable {
             let destination = exportDestination ?? url
             try ConfigurationProfileStore.withStorageLock(for: destination) {
                 guard try ConfigurationProfileStore.bytes(at: url) == expected else {
-                    throw PaddrError.configuration(
+                    throw PaddrError.configurationConflict(
                         "Profile storage changed in another app or CLI process. Your changes have not been saved. "
                             + "Keep a copy of your edits, then reopen Paddr or rerun the CLI to load the current profiles."
                     )

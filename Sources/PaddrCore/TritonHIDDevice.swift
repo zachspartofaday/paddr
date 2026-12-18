@@ -6,7 +6,7 @@ import IOKit.hid
 import IOKit.hidsystem
 #endif
 
-public struct TritonInterfaceSummary: Sendable {
+public struct TritonInterfaceSummary: Equatable, Sendable {
     public let interfaceNumber: Int?
     public let usagePage: Int?
     public let usage: Int?
@@ -20,7 +20,19 @@ public struct TritonInterfaceSummary: Sendable {
     }
 }
 
-public struct TritonDeviceSummary: Sendable {
+public struct TritonDiscoveredInterface: Equatable, Sendable {
+    public let productID: UInt16
+    public let summary: TritonInterfaceSummary
+    public let locationID: Int?
+
+    public init(productID: UInt16, summary: TritonInterfaceSummary, locationID: Int?) {
+        self.productID = productID
+        self.summary = summary
+        self.locationID = locationID
+    }
+}
+
+public struct TritonDeviceSummary: Equatable, Sendable {
     public let productID: UInt16
     public let interfaces: [TritonInterfaceSummary]
 
@@ -203,13 +215,35 @@ public final class TritonHIDDevice: TrackpadHIDStreaming {
         #endif
     }
 
+    /// Selects the single physical receiver and its controller interfaces from
+    /// discovered metadata candidates without opening any HID handle.
+    public static func selectDeviceSummary(
+        from candidates: [TritonDiscoveredInterface]
+    ) -> TritonDeviceSummary? {
+        let controllerCandidates = candidates.filter {
+            isControllerInterface(
+                interfaceNumber: $0.summary.interfaceNumber,
+                maximumInputReportSize: $0.summary.maximumInputReportSize
+            )
+        }.sorted { lhs, rhs in
+            (lhs.summary.interfaceNumber ?? Int.max) < (rhs.summary.interfaceNumber ?? Int.max)
+        }
+        let selectedIndices = indicesOfSelectedReceiver(locationIDs: controllerCandidates.map(\.locationID))
+        let selected = selectedIndices.map { controllerCandidates[$0] }
+        guard let first = selected.first else { return nil }
+        return TritonDeviceSummary(
+            productID: first.productID,
+            interfaces: selected.map(\.summary)
+        )
+    }
+
+    /// Discovers a connected SC2 puck purely from IORegistry metadata without
+    /// calling `IOHIDManagerOpen` or `IOHIDDeviceOpen`.
     public static func probe() -> TritonDeviceSummary? {
         #if canImport(IOKit)
-        guard let result = selectedDevices() else { return nil }
-        IOHIDManagerClose(result.manager, IOOptionBits(kIOHIDOptionsTypeNone))
-        return TritonDeviceSummary(productID: result.productID, interfaces: result.candidates.map(\.1))
+        selectDeviceSummary(from: discoverRegistryCandidates())
         #else
-        return nil
+        nil
         #endif
     }
 
@@ -348,6 +382,75 @@ public final class TritonHIDDevice: TrackpadHIDStreaming {
             candidates: selected.map { ($0.0, $0.2) },
             productID: first.1
         )
+    }
+
+    private static func discoverRegistryCandidates() -> [TritonDiscoveredInterface] {
+        var candidates: [TritonDiscoveredInterface] = []
+        for productID in productIDs {
+            guard let matching = IOServiceMatching(kIOHIDDeviceKey) as NSMutableDictionary? else {
+                continue
+            }
+            matching[kIOHIDVendorIDKey as String] = NSNumber(value: vendorID)
+            matching[kIOHIDProductIDKey as String] = NSNumber(value: productID)
+            var iterator: io_iterator_t = 0
+            guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
+                continue
+            }
+            defer { IOObjectRelease(iterator) }
+            while true {
+                let service = IOIteratorNext(iterator)
+                guard service != 0 else { break }
+                defer { IOObjectRelease(service) }
+                guard let maximum = registryOwnIntegerProperty(service, key: kIOHIDMaxInputReportSizeKey) else {
+                    continue
+                }
+                let summary = TritonInterfaceSummary(
+                    interfaceNumber: registryInterfaceNumber(service),
+                    usagePage: registryOwnIntegerProperty(service, key: kIOHIDPrimaryUsagePageKey),
+                    usage: registryOwnIntegerProperty(service, key: kIOHIDPrimaryUsageKey),
+                    maximumInputReportSize: maximum
+                )
+                let locationID = registryOwnIntegerProperty(service, key: kIOHIDLocationIDKey)
+                    ?? registryAncestorIntegerProperty(service, key: kIOHIDLocationIDKey)
+                candidates.append(TritonDiscoveredInterface(
+                    productID: productID,
+                    summary: summary,
+                    locationID: locationID
+                ))
+            }
+        }
+        return candidates
+    }
+
+    private static func registryOwnIntegerProperty(_ service: io_registry_entry_t, key: String) -> Int? {
+        guard let property = IORegistryEntryCreateCFProperty(
+            service,
+            key as CFString,
+            kCFAllocatorDefault,
+            0
+        )?.takeRetainedValue() else { return nil }
+        return (property as? NSNumber)?.intValue
+    }
+
+    private static func registryAncestorIntegerProperty(_ service: io_registry_entry_t, key: String) -> Int? {
+        guard let property = IORegistryEntrySearchCFProperty(
+            service,
+            kIOServicePlane,
+            key as CFString,
+            kCFAllocatorDefault,
+            IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+        ) else { return nil }
+        return (property as? NSNumber)?.intValue
+    }
+
+    private static func registryInterfaceNumber(_ service: io_registry_entry_t) -> Int? {
+        for key in ["USB Interface Number", "bInterfaceNumber", "InterfaceNumber", "IOUSBInterfaceNumber"] {
+            if let value = registryOwnIntegerProperty(service, key: key)
+                ?? registryAncestorIntegerProperty(service, key: key) {
+                return value
+            }
+        }
+        return nil
     }
 
     private static func integerProperty(_ device: IOHIDDevice, key: String) -> Int? {

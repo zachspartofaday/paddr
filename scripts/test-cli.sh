@@ -726,4 +726,40 @@ if ! cmp -s "$sensor_source" "$sensor_source.before"; then
     exit 1
 fi
 
+# Verify single-pass CLI parsing handles flag-named profiles and rejects ambiguous inputs.
+ambiguous_store="$test_dir/ambiguous-profiles.json"
+"$cli_path" --config "$input_path" --left-mode dpad --write-config "$ambiguous_store" >"$stdout_path" 2>"$stderr_path"
+python3 - "$ambiguous_store" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+data = json.loads(p.read_text())
+data["userProfiles"][0]["name"] = "--help"
+data["activeProfileID"] = "00000000-0000-0000-0000-000000000001"
+p.write_text(json.dumps(data, indent=2) + "\n")
+PY
+"$cli_path" --profile-store "$ambiguous_store" --select-profile --help >"$stdout_path" 2>"$stderr_path"
+if ! grep -Fq 'Selected profile: --help (' "$stdout_path"; then
+    echo "Selecting a valid profile named --help did not select that profile." >&2
+    exit 1
+fi
+set +e
+"$cli_path" --profile-store "$ambiguous_store" --select-profile Default --select-profile --help \
+    >"$stdout_path" 2>"$stderr_path"
+dup_select_status=$?
+set -e
+if [ "$dup_select_status" -ne 2 ] || ! grep -Fq -- '--select-profile may only be specified once.' "$stderr_path"; then
+    echo "Duplicate --select-profile was not rejected." >&2
+    exit 1
+fi
+set +e
+"$cli_path" --profile-store "$ambiguous_store" --config "$input_path" --show-config \
+    >"$stdout_path" 2>"$stderr_path"
+both_inputs_status=$?
+set -e
+if [ "$both_inputs_status" -ne 2 ] || ! grep -Fq -- '--config and --profile-store cannot be combined.' "$stderr_path"; then
+    echo "Combining --config and --profile-store was not rejected." >&2
+    exit 1
+fi
+
 printf '%s\n' "Verified strict loading, canonical profiles, UUID-name rejection, list/select, duplicate path rejection, and pad/gyro/grip CLI configuration."

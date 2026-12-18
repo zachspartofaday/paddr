@@ -463,13 +463,18 @@ public struct PaddrConfiguration: Codable, Equatable, Sendable {
 
 public enum PaddrError: Error, CustomStringConvertible, Sendable {
     case configuration(String)
+    case configurationConflict(String)
     case device(String)
     case permission(String)
     case output(String)
 
     public var description: String {
         switch self {
-        case let .configuration(message), let .device(message), let .permission(message), let .output(message):
+        case let .configuration(message),
+             let .configurationConflict(message),
+             let .device(message),
+             let .permission(message),
+             let .output(message):
             return message
         }
     }

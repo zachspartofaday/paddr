@@ -269,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let setupGuide = SetupGuidePresentation()
     private let statusMenu = NSMenu()
     private var statusItem: NSStatusItem?
+    private var menuBarUpdateState = MenuBarUpdateState()
     private var configurationWindowController: ConfigurationWindowController?
     private var isResolvingTerminationRequest = false
     private var terminationResolutionTask: Task<Void, Never>?
@@ -406,13 +407,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        menuBarUpdateState.menuWillOpen()
         model.refreshStatus()
         rebuildStatusMenu()
     }
 
+    func menuDidClose(_ menu: NSMenu) {
+        menuBarUpdateState.menuDidClose()
+    }
+
     @objc private func toggleEnabled() {
         model.isEnabled.toggle()
-        rebuildStatusMenu()
+        if menuBarUpdateState.isMenuOpen { rebuildStatusMenu() }
     }
 
     @objc private func openConfiguration() {
@@ -439,7 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             source: .menu
         )
         if result == .blockedByUnsavedChanges { showConfigurationWindow() }
-        rebuildStatusMenu()
+        if menuBarUpdateState.isMenuOpen { rebuildStatusMenu() }
     }
 
     @objc private func quit() {
@@ -735,21 +741,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatusItem() {
         let presentation = model.menuBarPresentation
-        let image = NSImage(
-            systemSymbolName: presentation.symbolName,
-            accessibilityDescription: presentation.accessibilityLabel
-        )
-        image?.isTemplate = presentation.usesTemplateImage
-        statusItem?.button?.image = image
-        statusItem?.button?.contentTintColor = PaddrMenuBarPalette.color(
-            for: presentation.tintRole
-        )
-        statusItem?.button?.toolTip = presentation.accessibilityLabel
-        statusItem?.button?.setAccessibilityLabel(presentation.accessibilityLabel)
-        statusItem?.button?.setAccessibilityIdentifier(
-            PaddrAccessibility.identifier("status-item")
-        )
-        rebuildStatusMenu()
+        let update = menuBarUpdateState.update(for: presentation)
+        if update.shouldUpdateIcon {
+            let image = NSImage(
+                systemSymbolName: presentation.symbolName,
+                accessibilityDescription: presentation.accessibilityLabel
+            )
+            image?.isTemplate = presentation.usesTemplateImage
+            statusItem?.button?.image = image
+            statusItem?.button?.contentTintColor = PaddrMenuBarPalette.color(
+                for: presentation.tintRole
+            )
+            statusItem?.button?.toolTip = presentation.accessibilityLabel
+            statusItem?.button?.setAccessibilityLabel(presentation.accessibilityLabel)
+            statusItem?.button?.setAccessibilityIdentifier(
+                PaddrAccessibility.identifier("status-item")
+            )
+        }
+        if update.shouldRebuildMenu {
+            rebuildStatusMenu()
+        }
     }
 
     private func addStatusSummary(_ title: String, identifier: String) {

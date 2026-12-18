@@ -2472,6 +2472,36 @@
     },
     "Layout": {
       "comment": "Label for the zone layout picker."
+    },
+    "Draft export failed": {
+      "comment": "Alert title shown when exporting an unsaved draft fails."
+    },
+    "Export Draft…": {
+      "comment": "Button opening a save panel to export the current unsaved draft."
+    },
+    "Load the current profiles from disk": {
+      "comment": "Help text for the conflict-recovery reload button."
+    },
+    "OK": {
+      "comment": "Default dismissal button for an informational alert."
+    },
+    "Profiles changed in another app or CLI process. Your draft is still here—export your draft, reload the saved profiles, or keep editing.": {
+      "comment": "Recovery instruction when another process modified the profile file on disk."
+    },
+    "Reload Profiles": {
+      "comment": "Destructive confirmation button that reloads saved profiles from disk."
+    },
+    "Reload Profiles…": {
+      "comment": "Button that reloads saved profiles after a storage conflict."
+    },
+    "Reload saved profiles?": {
+      "comment": "Confirmation alert title before discarding unsaved edits to reload profiles from disk."
+    },
+    "Reloading discards your unsaved draft and loads the profiles saved on disk. Export your draft first if you want a copy.": {
+      "comment": "Confirmation alert message explaining that reloading discards unsaved edits."
+    },
+    "Save a separate copy of your draft without overwriting the changed profile file": {
+      "comment": "Help text for exporting a separate copy of the draft during a storage conflict."
     }
   },
   "version": "1.0"

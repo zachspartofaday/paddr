@@ -110,279 +110,47 @@ private func help() -> String {
     """
 }
 
-private func value(after option: String, in args: [String]) throws -> String? {
-    guard let index = args.firstIndex(of: option) else { return nil }
-    guard index + 1 < args.count else { throw PaddrError.configuration("\(option) requires a value.") }
-    return args[index + 1]
-}
-
-private func url(_ path: String) -> URL {
-    URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
-}
-
 private func parse(_ rawArguments: [String]) throws -> CLIOptions {
-    var args = rawArguments
-    if args.first == "--" { args.removeFirst() }
-    if args.contains("-h") || args.contains("--help") {
+    let parsed = try CLICommandLineParser.parse(rawArguments)
+    if parsed.showHelp {
         var options = CLIOptions()
         options.showHelp = true
         return options
     }
-    for option in ["--config", "--profile-store"] where args.filter({ $0 == option }).count > 1 {
-        throw PaddrError.configuration("\(option) may only be specified once.")
-    }
-    let explicitConfigurationURL = try value(after: "--config", in: args).map(url)
-    let profileStoreURL = try value(after: "--profile-store", in: args).map(url)
-    let selectProfile = try value(after: "--select-profile", in: args)
-    let listsProfiles = args.contains("--list-profiles")
-    guard !(listsProfiles && selectProfile != nil) else {
-        throw PaddrError.configuration(
-            "--list-profiles and --select-profile are mutually exclusive."
-        )
-    }
-    let isProfileOperation = listsProfiles || selectProfile != nil
-    if isProfileOperation {
-        guard explicitConfigurationURL == nil else {
-            throw PaddrError.configuration(
-                "--config cannot be combined with profile operations; use --profile-store for canonical storage."
-            )
-        }
-        var operationIndex = 0
-        while operationIndex < args.count {
-            switch args[operationIndex] {
-            case "--list-profiles":
-                operationIndex += 1
-            case "--profile-store", "--select-profile":
-                guard operationIndex + 1 < args.count else {
-                    throw PaddrError.configuration(
-                        "\(args[operationIndex]) requires a value."
-                    )
-                }
-                operationIndex += 2
-            default:
-                throw PaddrError.configuration(
-                    "Profile list/select operations cannot be combined with runtime or mapping options."
-                )
-            }
-        }
-    }
 
-    let profileStore = ConfigurationProfileStoreClient(url: explicitConfigurationURL ?? profileStoreURL)
-    let configuration: PaddrConfiguration
+    let profileStore = ConfigurationProfileStoreClient(
+        url: parsed.configurationURL ?? parsed.profileStoreURL
+    )
+    let baseConfiguration: PaddrConfiguration
     let profileDocument: ConfigurationProfileDocument?
-    if explicitConfigurationURL != nil {
+    if parsed.configurationURL != nil {
         let loaded = try profileStore.loadInput()
-        configuration = loaded.configuration
+        baseConfiguration = loaded.configuration
         profileDocument = loaded.profileDocument
     } else {
         let loaded = try profileStore.load()
         profileDocument = loaded.document
-        configuration = loaded.document.activeProfile?.configuration ?? .default
+        baseConfiguration = loaded.document.activeProfile?.configuration ?? .default
         if let diagnostic = loaded.diagnostic {
             fputs("Warning: \(diagnostic)\n", stderr)
         }
     }
-    var options = CLIOptions(configuration: configuration)
-    options.configurationURL = explicitConfigurationURL
-    options.profileStoreURL = profileStoreURL
+
+    var options = CLIOptions(
+        configuration: try parsed.applyingOverrides(to: baseConfiguration)
+    )
+    options.configurationURL = parsed.configurationURL
+    options.profileStoreURL = parsed.profileStoreURL
     options.profileStore = profileStore
     options.profileDocument = profileDocument
-    options.listProfiles = listsProfiles
-    options.selectProfile = selectProfile
-
-    func parseDouble(_ raw: String, option: String) throws -> Double {
-        guard let value = Double(raw), value.isFinite else {
-            throw PaddrError.configuration("\(option) requires a finite number.")
-        }
-        return value
-    }
-
-    func parseToggle(_ raw: String, option: String) throws -> Bool {
-        switch raw.lowercased() {
-        case "on": true
-        case "off": false
-        default: throw PaddrError.configuration("\(option) requires on or off.")
-        }
-    }
-
-    func setPad(_ side: PadSide, _ update: (inout PadConfiguration) -> Void) {
-        if side == .left { update(&options.configuration.left) }
-        else { update(&options.configuration.right) }
-    }
-
-    var index = 0
-    while index < args.count {
-        let argument = args[index]
-        func nextValue() throws -> String {
-            index += 1
-            guard index < args.count else { throw PaddrError.configuration("\(argument) requires a value.") }
-            return args[index]
-        }
-
-        switch argument {
-        case "-h", "--help": options.showHelp = true
-        case "--dry-run": options.dryRun = true
-        case "--observe-only": options.observeOnly = true
-        case "--verbose": options.verbose = true
-        case "--show-config": options.showConfiguration = true
-        case "--list-profiles": options.listProfiles = true
-        case "--select-profile": options.selectProfile = try nextValue()
-        case "--profile-store": options.profileStoreURL = url(try nextValue())
-        case "--config": _ = try nextValue()
-        case "--write-config": options.writeConfigurationURL = url(try nextValue())
-        case "--duration":
-            options.duration = try CLIDuration(argument: nextValue())
-        case "--tap-max-ms":
-            let value = try parseDouble(nextValue(), option: argument)
-            options.configuration.left.tapMaximumMilliseconds = value
-            options.configuration.right.tapMaximumMilliseconds = value
-        case "--tap-max-movement":
-            let value = try parseDouble(nextValue(), option: argument)
-            options.configuration.left.tapMaximumMovement = value
-            options.configuration.right.tapMaximumMovement = value
-        case "--gyro":
-            options.configuration.gyro.enabled = try parseToggle(nextValue(), option: argument)
-        case "--gyro-activation":
-            guard let activation = GyroActivation(rawValue: try nextValue()) else {
-                throw PaddrError.configuration(
-                    "\(argument) requires right-grip, left-grip, either-grip, either-pad, or always."
-                )
-            }
-            options.configuration.gyro.activation = activation
-        case "--gyro-sensitivity":
-            options.configuration.gyro.sensitivity = try parseDouble(nextValue(), option: argument)
-        case "--gyro-vertical-scale":
-            options.configuration.gyro.verticalScale = try parseDouble(nextValue(), option: argument)
-        case "--gyro-horizontal-scale":
-            options.configuration.gyro.horizontalScale = try parseDouble(nextValue(), option: argument)
-        case "--gyro-holding-angle":
-            options.configuration.gyro.holdingAngleDegrees = try parseDouble(nextValue(), option: argument)
-        case "--gyro-horizontal-tilt":
-            options.configuration.gyro.horizontalUsesTilt = try parseToggle(nextValue(), option: argument)
-        case "--gyro-invert-horizontal":
-            options.configuration.gyro.invertHorizontal = try parseToggle(nextValue(), option: argument)
-        case "--gyro-invert-vertical":
-            options.configuration.gyro.invertVertical = try parseToggle(nextValue(), option: argument)
-        case "--gyro-smoothing":
-            options.configuration.gyro.smoothing = try parseDouble(nextValue(), option: argument)
-        case "--gyro-noise-threshold":
-            options.configuration.gyro.noiseThreshold = try parseDouble(nextValue(), option: argument)
-        case "--left-grip", "--right-grip":
-            let raw = try nextValue()
-            let binding: String? = raw.lowercased() == "none" ? nil : raw
-            if argument == "--left-grip" { options.configuration.gripTouch.left = binding }
-            else { options.configuration.gripTouch.right = binding }
-        case "--left-mode", "--right-mode":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            guard let mode = PadMode(rawValue: try nextValue()) else {
-                throw PaddrError.configuration("\(argument) requires disabled, mouse, scroll, or dpad.")
-            }
-            setPad(side) { $0.mode = mode }
-        case "--left-sensitivity", "--right-sensitivity":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseDouble(nextValue(), option: argument)
-            setPad(side) { $0.sensitivity = value }
-        case "--left-mouse-acceleration", "--right-mouse-acceleration":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseDouble(nextValue(), option: argument)
-            setPad(side) {
-                $0.mouseAcceleration = value
-                $0.mouseAccelerationEnabled = value > 0
-            }
-        case "--left-pointer-smoothing", "--right-pointer-smoothing":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseToggle(nextValue(), option: argument)
-            setPad(side) { $0.pointerSmoothingEnabled = value }
-        case "--left-smoothing-strength", "--right-smoothing-strength":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseDouble(nextValue(), option: argument)
-            setPad(side) { $0.pointerSmoothingStrength = value }
-        case "--left-scroll-sensitivity", "--right-scroll-sensitivity":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseDouble(nextValue(), option: argument)
-            guard ConfigurationLimits.scrollSensitivity.contains(value) else {
-                throw PaddrError.configuration("\(argument) must be between 0 and 1.")
-            }
-            setPad(side) { $0.scrollSensitivity = value }
-        case "--left-mouse-deadzone", "--right-mouse-deadzone":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseDouble(nextValue(), option: argument)
-            setPad(side) { $0.mouseDeadzone = value }
-        case "--left-center-tap-tracking", "--right-center-tap-tracking":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            guard let mode = CenterTapTrackingMode(rawValue: try nextValue()) else {
-                throw PaddrError.configuration(
-                    "\(argument) requires coupled or decoupled. Use coupled to make the tap radius a pointer dead zone, or decoupled to track inside it."
-                )
-            }
-            setPad(side) { $0.centerTapTrackingMode = mode }
-        case "--left-tap-stabilization", "--right-tap-stabilization":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseToggle(nextValue(), option: argument)
-            setPad(side) { $0.tapStabilizationEnabled = value }
-        case "--left-tap-tolerance", "--right-tap-tolerance":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseDouble(nextValue(), option: argument)
-            setPad(side) { $0.tapStabilizationThresholdPoints = value }
-        case "--left-deadzone", "--right-deadzone":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let value = try parseDouble(nextValue(), option: argument)
-            setPad(side) { $0.dpadDeadzone = value }
-        case "--left-layout", "--right-layout":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            guard let layout = PadZoneLayout(rawValue: try nextValue()) else {
-                throw PaddrError.configuration(
-                    "\(argument) requires radial-four, four-corners, horizontal-two, vertical-two, or grid-nine."
-                )
-            }
-            setPad(side) { $0.zoneLayout = layout }
-        case "--left-tap", "--right-tap":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let key = try nextValue()
-            setPad(side) { $0.tapKey = key.lowercased() == "none" ? nil : key }
-        case "--left-up", "--left-right", "--left-down", "--left-left",
-             "--right-up", "--right-right", "--right-down", "--right-left":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let direction = argument.split(separator: "-").last.map(String.init) ?? ""
-            let key = try nextValue()
-            setPad(side) { pad in
-                switch direction {
-                case "up": pad.dpadKeys.up = key
-                case "right": pad.dpadKeys.right = key
-                case "down": pad.dpadKeys.down = key
-                default: pad.dpadKeys.left = key
-                }
-            }
-        case "--left-grid-top-left", "--left-grid-top", "--left-grid-top-right",
-             "--left-grid-left", "--left-grid-center", "--left-grid-right",
-             "--left-grid-bottom-left", "--left-grid-bottom", "--left-grid-bottom-right",
-             "--right-grid-top-left", "--right-grid-top", "--right-grid-top-right",
-             "--right-grid-left", "--right-grid-center", "--right-grid-right",
-             "--right-grid-bottom-left", "--right-grid-bottom", "--right-grid-bottom-right":
-            let side: PadSide = argument.hasPrefix("--left") ? .left : .right
-            let prefix = side == .left ? "--left-grid-" : "--right-grid-"
-            let position = String(argument.dropFirst(prefix.count))
-            let key = try nextValue()
-            setPad(side) { pad in
-                switch position {
-                case "top-left": pad.gridKeys.topLeft = key
-                case "top": pad.gridKeys.top = key
-                case "top-right": pad.gridKeys.topRight = key
-                case "left": pad.gridKeys.left = key
-                case "center": pad.gridKeys.center = key
-                case "right": pad.gridKeys.right = key
-                case "bottom-left": pad.gridKeys.bottomLeft = key
-                case "bottom": pad.gridKeys.bottom = key
-                default: pad.gridKeys.bottomRight = key
-                }
-            }
-        default:
-            throw PaddrError.configuration("Unknown option: \(argument)")
-        }
-        index += 1
-    }
-
-    options.configuration = try options.configuration.validated()
+    options.writeConfigurationURL = parsed.writeConfigurationURL
+    options.listProfiles = parsed.listProfiles
+    options.selectProfile = parsed.selectProfile
+    options.duration = parsed.duration
+    options.dryRun = parsed.dryRun
+    options.observeOnly = parsed.observeOnly
+    options.verbose = parsed.verbose
+    options.showConfiguration = parsed.showConfiguration
     return options
 }
 
@@ -424,31 +192,19 @@ private func canonicalDocument(
 }
 
 private func run(_ options: CLIOptions) throws {
-    print("Input monitoring: \(Permissions.inputMonitoringAccess(requestingIfUndetermined: false) == .granted ? "granted" : "needed to receive puck reports")")
-    print("Accessibility: \(Permissions.accessibilityTrusted(prompt: false) ? "granted" : "needed for live output")")
-    guard let deviceSummary = TritonHIDDevice.probe() else {
-        throw PaddrError.device("No Steam Controller 2 puck interface was found.")
-    }
-    print("Selected device: \(deviceSummary.description)")
-    print("Left pad: \(padSummary(options.configuration.left))")
-    print("Right pad: \(padSummary(options.configuration.right))")
-    print("Rear buttons: " + RearButton.allCases.map {
-        "\($0.rawValue.uppercased())=\(options.configuration.rearButtons[$0] ?? "none")"
-    }.joined(separator: ", "))
-    print("Gyro mouse: \(options.configuration.gyro.enabled ? "on" : "off"), "
-        + "activation \(options.configuration.gyro.activation.rawValue), "
-        + "\(options.configuration.gyro.sensitivity) points/degree, "
-        + "holding angle \(options.configuration.gyro.holdingAngleDegrees)°, "
-        + "horizontal gain \(options.configuration.gyro.horizontalScale)×, "
-        + "horizontal \(options.configuration.gyro.horizontalUsesTilt ? "tilt" : "turn")")
-    print("Grip touch: left=\(options.configuration.gripTouch.left ?? "none"), "
-        + "right=\(options.configuration.gripTouch.right ?? "none")")
-    print("Controller feature reports: unavailable by design")
-
+    let inputMonitoringGranted = Permissions.inputMonitoringAccess(requestingIfUndetermined: false) == .granted
+    let accessibilityTrusted = Permissions.accessibilityTrusted(prompt: false)
+    let lines = try CLIExecution.dryRunLines(
+        configuration: options.configuration,
+        inputMonitoringGranted: inputMonitoringGranted,
+        accessibilityTrusted: accessibilityTrusted,
+        probeDevice: { TritonHIDDevice.probe() }
+    )
     if options.dryRun {
-        print("Dry run complete: HID was not opened and no CGEvents were posted.")
+        for line in lines { print(line) }
         return
     }
+    for line in lines.dropLast() { print(line) }
     if !options.observeOnly, !Permissions.accessibilityTrusted(prompt: true) {
         throw PaddrError.permission("Accessibility is required for mouse, scroll, and keyboard output. Grant it, then rerun.")
     }
@@ -483,18 +239,6 @@ private func run(_ options: CLIOptions) throws {
     )
     let summary = result.summary
     print("Summary: reports=\(summary.reportCount), actions=\(summary.actionCount), featureReports=0")
-}
-
-private func padSummary(_ configuration: PadConfiguration) -> String {
-    "\(configuration.mode.rawValue), pointer sensitivity \(configuration.sensitivity), "
-        + "pointer acceleration \(configuration.mouseAccelerationEnabled ? "on" : "off") at \(configuration.mouseAcceleration), pointer smoothing "
-        + "\(configuration.pointerSmoothingEnabled ? "on" : "off") at "
-        + "\(configuration.pointerSmoothingStrength), scroll sensitivity "
-        + "\(configuration.scrollSensitivity), center tap tracking "
-        + "\(configuration.centerTapTrackingMode.rawValue), tap "
-        + "\(configuration.tapKey ?? "none"), tap stabilization "
-        + "\(configuration.tapStabilizationEnabled ? "on" : "off") at "
-        + "\(configuration.tapStabilizationThresholdPoints) points"
 }
 
 do {

@@ -273,6 +273,21 @@ public final class PaddrMenuModel {
         return outputGate.requestGyroCalibration()
     }
 
+    public var hasStorageConflict: Bool {
+        if case .failure(.configurationConflict) = status { return true }
+        return false
+    }
+
+    public var canRecoverFromConflict: Bool {
+        terminationState == .idle
+            && !terminationDecisionInProgress
+            && isInitialized
+            && configurationTask == nil
+            && !profileOperationInProgress
+            && !profileDocumentSaveInProgress
+            && !replacesActiveConfiguration
+    }
+
     public var canSaveAndApply: Bool {
         terminationState == .idle
             && !terminationDecisionInProgress
@@ -552,9 +567,9 @@ public final class PaddrMenuModel {
                 return true
             } catch {
                 guard canPersistBeforeTermination else { return false }
-                publishStatus(
-                    .failure(.configurationSave(diagnostic: String(describing: error)))
-                )
+                publishStatus(.failure(ProfileConflictRecovery.menuFailure(for: error) {
+                    .configurationSave(diagnostic: $0)
+                }))
                 return false
             }
         }
@@ -690,8 +705,11 @@ public final class PaddrMenuModel {
             recordConfigurationDidNotCommit(operation: operation)
             guard terminationState == .idle else { return }
             let statusGenerationBeforeFailure = currentStatusGeneration
+            let failure = ProfileConflictRecovery.menuFailure(for: error) {
+                .configurationSave(diagnostic: $0)
+            }
             withStatusPublicationGeneration(initiatingStatusGeneration) {
-                publishStatus(.failure(.configurationSave(diagnostic: String(describing: error))))
+                publishStatus(.failure(failure))
             }
             if isEnabled,
                configurationEpoch == operation,
@@ -712,6 +730,139 @@ public final class PaddrMenuModel {
         }
         clearConfigurationTask(operation: operation)
         statusDidChange?()
+    }
+
+    /// Builds a validated canonical profile document containing the current draft,
+    /// suitable for exporting to a separate file during conflict recovery.
+    public func draftDocumentForExport() throws -> ConfigurationProfileDocument {
+        try ProfileConflictRecovery.draftExportDocument(
+            from: profileDocument,
+            activeProfileID: activeProfileID,
+            draft: configuration
+        )
+    }
+
+    /// Exports the current draft as a standalone canonical profile document at `url`
+    /// without modifying or overwriting the shared profile store. Returns nil on success
+    /// or a diagnostic string if validation or writing failed.
+    @discardableResult
+    public func exportDraft(to url: URL) async -> String? {
+        do {
+            let document = try draftDocumentForExport()
+            try await dependencies.exportProfiles(document, to: url)
+            return nil
+        } catch {
+            return String(describing: error)
+        }
+    }
+
+    /// Reloads profiles from disk after an external modification conflict. Requires
+    /// explicit confirmation (`discardChanges == true`) whenever unsaved edits exist,
+    /// and never overwrites the external writer's changes.
+    @discardableResult
+    public func reloadProfilesFromDisk(discardChanges: Bool = false) -> Bool {
+        guard canRecoverFromConflict,
+              !hasUnsavedChanges || discardChanges
+        else { return false }
+
+        configurationEpoch &+= 1
+        let operation = configurationEpoch
+        configurationTaskOutcomes[operation] = .pending
+        profileOperationInProgress = true
+        profileDocumentSaveInProgress = true
+        replacesActiveConfiguration = true
+        let shouldRestart = isEnabled
+        advanceStatusGeneration()
+        let operationStatusGeneration = currentStatusGeneration
+        if shouldRestart {
+            withStatusPublicationGeneration(operationStatusGeneration) {
+                publishStatus(.releasingOutputs)
+            }
+            lifecycleEpoch &+= 1
+            lifecycleTask?.cancel()
+            reconnectTask?.cancel()
+            reconnectTask = nil
+            reconnectStatusGeneration = nil
+            activationCommitPending = false
+            sessionID = nil
+            sessionStatusGeneration = nil
+            clearControllerPresence()
+            isRunning = false
+            resolvePendingRelease()
+        }
+        statusDidChange?()
+
+        configurationTask = Task { [weak self] in
+            guard let self else { return }
+            await initializationTask?.value
+            guard configurationEpoch == operation, terminationState == .idle else {
+                recordConfigurationDidNotCommit(operation: operation)
+                clearConfigurationTask(operation: operation)
+                return
+            }
+            if shouldRestart {
+                sessionTeardownCount += 1
+                let stopOutcome = await dependencies.session.stop()
+                sessionTeardownCount -= 1
+                guard configurationEpoch == operation, terminationState == .idle else {
+                    recordConfigurationDidNotCommit(operation: operation)
+                    clearConfigurationTask(operation: operation)
+                    return
+                }
+                if case let .failed(diagnostic) = stopOutcome {
+                    if isEnabled { isEnabled = false }
+                    publishStatus(.failure(.output(diagnostic: diagnostic)))
+                    clearConfigurationTask(operation: operation)
+                    statusDidChange?()
+                    return
+                }
+            }
+            do {
+                let loaded = try await dependencies.loadProfiles()
+                guard configurationEpoch == operation, terminationState == .idle else {
+                    recordConfigurationDidNotCommit(operation: operation)
+                    clearConfigurationTask(operation: operation)
+                    return
+                }
+                let document = loaded.document
+                let activeConfiguration = document.activeProfile?.configuration ?? .default
+                publishProfileDocument(document)
+                savedConfiguration = activeConfiguration
+                publishConfiguration(activeConfiguration)
+                storageWriteBlocked = false
+                needsInitialSave = loaded.diagnostic != nil
+                clearConfigurationTask(operation: operation)
+                if let diagnostic = loaded.diagnostic {
+                    withStatusPublicationGeneration(operationStatusGeneration) {
+                        publishStatus(.failure(.configurationRecovered(diagnostic: diagnostic)))
+                    }
+                } else {
+                    withStatusPublicationGeneration(operationStatusGeneration) {
+                        publishStatus(isEnabled ? .waitingForController : .off)
+                    }
+                }
+                if shouldRestart || sessionConfiguration != savedConfiguration {
+                    startLifecycle(
+                        commitDraft: false,
+                        statusGeneration: currentStatusGeneration,
+                        sessionAlreadyStopped: shouldRestart
+                    )
+                }
+            } catch {
+                recordConfigurationDidNotCommit(operation: operation)
+                guard terminationState == .idle else {
+                    clearConfigurationTask(operation: operation)
+                    return
+                }
+                storageWriteBlocked = true
+                clearConfigurationTask(operation: operation)
+                withStatusPublicationGeneration(operationStatusGeneration) {
+                    publishStatus(.failure(.configurationLoad(diagnostic: String(describing: error))))
+                }
+            }
+            statusDidChange?()
+        }
+        return true
     }
 
     @discardableResult
@@ -1080,9 +1231,11 @@ public final class PaddrMenuModel {
             } catch {
                 recordConfigurationDidNotCommit(operation: operation)
                 clearConfigurationTask(operation: operation)
-                let failure: MenuFailure = clearsInitialSave
-                    ? .configurationSave(diagnostic: String(describing: error))
-                    : .profileSave(diagnostic: String(describing: error))
+                let failure = ProfileConflictRecovery.menuFailure(for: error) { diagnostic in
+                    clearsInitialSave
+                        ? .configurationSave(diagnostic: diagnostic)
+                        : .profileSave(diagnostic: diagnostic)
+                }
                 if replacingActiveConfiguration, isEnabled {
                     isEnabled = false
                     withStatusPublicationGeneration(currentStatusGeneration) {
@@ -1469,7 +1622,7 @@ public final class PaddrMenuModel {
                 return true
             } catch {
                 failEnable(
-                    .configurationSave(diagnostic: String(describing: error)),
+                    ProfileConflictRecovery.menuFailure(for: error) { .configurationSave(diagnostic: $0) },
                     operation: operation,
                     statusGeneration: statusGeneration
                 )
@@ -1636,6 +1789,7 @@ public final class PaddrMenuModel {
             isSessionEnding = false
         }
         var shouldScheduleReconnect = false
+        var shouldNotifyStatusBar = true
         let resultingStatusGeneration = withStatusPublicationGeneration(
             sessionStatusGeneration,
             allowsAuthoritativePublication: isSessionEnding
@@ -1655,8 +1809,11 @@ public final class PaddrMenuModel {
                 isRunning = false
                 if isEnabled { publishStatus(.waitingForNeutral) }
             case let .batteryUpdated(battery):
+                let changed = batteryStatus != battery
                 batteryStatus = battery
+                shouldNotifyStatusBar = changed
             case let .sensorsUpdated(sensors):
+                shouldNotifyStatusBar = false
                 guard controllerConnected else { break }
                 sensorStatus = sensors
             case .outputArmed:
@@ -1678,6 +1835,7 @@ public final class PaddrMenuModel {
                     publishStatus(.off)
                 }
             case let .progress(summary):
+                shouldNotifyStatusBar = false
                 update(summary)
             case let .controllerLost(summary):
                 update(summary)
@@ -1754,7 +1912,9 @@ public final class PaddrMenuModel {
                 statusGeneration: resultingStatusGeneration
             )
         }
-        statusDidChange?()
+        if shouldNotifyStatusBar {
+            statusDidChange?()
+        }
         return resultingStatusGeneration
     }
 
