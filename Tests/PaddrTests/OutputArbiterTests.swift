@@ -150,5 +150,32 @@ final class OutputArbiterTests: XCTestCase {
                 [.key(space, isPressed: true)]
             )
         }
+
+        // Continuous motion keeps its exact order relative to button releases and taps.
+        do {
+            var arbiter = OutputArbiter()
+            _ = arbiter.processFrame([(.rightGrip, [.mouseButton(.left, isPressed: true)])])
+            XCTAssertEqual(
+                arbiter.processFrame([
+                    (.leftPad, [.mouseMove(dx: 8, dy: -4)]),
+                    (.rightGrip, [.mouseButton(.left, isPressed: false)]),
+                ]),
+                [
+                    .mouseMove(dx: 8, dy: -4),
+                    .mouseButton(.left, isPressed: false),
+                ]
+            )
+            XCTAssertEqual(
+                arbiter.processFrame([
+                    (.leftPad, [.mouseMove(dx: 5, dy: 2)]),
+                    (.rightPad, [.mouseButton(.left, isPressed: true), .mouseButton(.left, isPressed: false)]),
+                ]),
+                [
+                    .mouseMove(dx: 5, dy: 2),
+                    .mouseButton(.left, isPressed: true),
+                    .mouseButton(.left, isPressed: false),
+                ]
+            )
+        }
     }
 }
