@@ -233,11 +233,11 @@ export function setUpPreviews(reducedMotion) {
       const controls = animateSequence(build(drawing, row), { defaultTransition: { ease: standard } });
       const playback = {
         finish() {
-          activePlaybacks.delete(playback);
+          if (!activePlaybacks.delete(playback)) return;
           playing = false;
         },
         cancel() {
-          activePlaybacks.delete(playback);
+          if (!activePlaybacks.delete(playback)) return;
           playing = false;
           if (typeof controls.cancel === 'function') {
             controls.cancel();

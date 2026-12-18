@@ -360,10 +360,20 @@ async function checkInteractiveBehaviors() {
   gyroRow.dispatchEvent('click');
   assert.equal(animations.length, countAfterCancel, 'Clicks during Reduce Motion must not animate');
 
-  // Turning Reduce Motion back off allows replaying cleanly (playing flag was reset).
+  // Turning Reduce Motion back off allows replaying cleanly (playing flag was reset),
+  // and the cancelled prior playback's microtask must not clear `playing` for the new run.
   reducedMotion.setMatches(false);
   gyroRow.dispatchEvent('click');
-  assert.ok(animations.length > countAfterCancel, 'Playback must recover after Reduce Motion is turned back off');
+  const countAfterReplay = animations.length;
+  assert.ok(countAfterReplay > countAfterCancel, 'Playback must recover after Reduce Motion is turned back off');
+  await Promise.resolve();
+  await Promise.resolve();
+  gyroRow.dispatchEvent('click');
+  assert.equal(
+    animations.length,
+    countAfterReplay,
+    'Cancelled playback microtask must not reset playing state on a newer playback'
+  );
 }
 
 checkBuiltArtifacts();
