@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import Observation
 import PaddrCore
@@ -93,7 +94,10 @@ public final class PaddrMenuModel {
     public private(set) var isSearchingForPuck = false
 
     @ObservationIgnored private let dependencies: MenuDependencies
-    @ObservationIgnored private let outputGate = OutputGate(enabled: false)
+    @ObservationIgnored private let outputGate = OutputGate(
+        enabled: false,
+        uptimeNanoseconds: { DispatchTime.now().uptimeNanoseconds }
+    )
     @ObservationIgnored private var profileDocument = ConfigurationProfileDocument.default
     @ObservationIgnored private var storageWriteBlocked = false
     @ObservationIgnored private var sessionID: UUID?

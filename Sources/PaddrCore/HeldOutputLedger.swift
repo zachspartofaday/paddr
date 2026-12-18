@@ -47,11 +47,35 @@ final class HeldOutputLedger: TrackpadOutputDispatching, Sendable {
     }
 
     func dispatch(_ actions: [TrackpadOutputAction]) throws {
+        _ = try dispatch(actions, shouldAdmit: { true })
+    }
+
+    func dispatch(
+        _ actions: [TrackpadOutputAction],
+        shouldAdmit: () -> Bool
+    ) throws -> (dispatched: [TrackpadOutputAction], revoked: Bool) {
         try state.withLock { state in
+            var dispatched: [TrackpadOutputAction] = []
+            dispatched.reserveCapacity(actions.count)
             for action in actions {
+                guard shouldAdmit() else {
+                    return (dispatched, true)
+                }
                 try state.sink.dispatch([action])
                 Self.recordSuccessful(action, in: &state.pending)
+                dispatched.append(action)
             }
+            return (dispatched, false)
+        }
+    }
+
+    func releaseIfPending(_ action: TrackpadOutputAction) throws {
+        try state.withLock { state in
+            guard let held = Self.heldOutput(forRelease: action),
+                  state.pending.contains(held)
+            else { return }
+            try state.sink.dispatch([action])
+            state.pending.remove(held)
         }
     }
 
@@ -107,6 +131,17 @@ final class HeldOutputLedger: TrackpadOutputDispatching, Sendable {
         switch output {
         case let .key(key): .key(key, isPressed: false)
         case let .mouseButton(button): .mouseButton(button, isPressed: false)
+        }
+    }
+
+    private static func heldOutput(forRelease action: TrackpadOutputAction) -> HeldOutput? {
+        switch action {
+        case let .key(key, isPressed) where !isPressed:
+            .key(key)
+        case let .mouseButton(button, isPressed) where !isPressed:
+            .mouseButton(button)
+        default:
+            nil
         }
     }
 
