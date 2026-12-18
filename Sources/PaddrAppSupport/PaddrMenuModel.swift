@@ -261,6 +261,7 @@ public final class PaddrMenuModel {
             && !isEnabled
             && !isReleasingOutput
             && !isStoppingReplacedSession
+            && !hasUnreleasedOutputFailure
     }
 
     /// Opens Live Mapping Lab against the current draft without enabling output or

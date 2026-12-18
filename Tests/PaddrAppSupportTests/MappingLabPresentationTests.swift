@@ -308,6 +308,53 @@ final class MappingLabPresentationTests: XCTestCase {
         XCTAssertTrue(blockedModel.canOpenMappingLab)
         XCTAssertTrue(blockedModel.openMappingLab())
         blockedModel.closeMappingLab()
+
+        // L2 same-turn race: switching profiles and disabling output in the same
+        // main-actor turn must keep Mapping Lab blocked before the stop task starts.
+        var switchDoc = ConfigurationProfileDocument.default
+        let firstProfile = try switchDoc.createProfile(named: "LabSwitchFirst")
+        let secondProfile = try switchDoc.createProfile(named: "LabSwitchSecond")
+        try switchDoc.activateProfile(id: firstProfile.id)
+        let loadedSwitchDoc = switchDoc
+        let switchSession = BlockingStopLabSession()
+        let switchModel = PaddrMenuModel(dependencies: MenuDependencies(
+            session: switchSession,
+            loadProfiles: { ConfigurationProfileLoadResult(document: loadedSwitchDoc) },
+            saveProfiles: { _ in },
+            probeReceiver: { "Valve 0x28DE:0x1304" },
+            accessibilityTrusted: { _ in true },
+            inputMonitoringAccess: { _ in .granted },
+            openPrivacySettings: { _ in },
+            sleep: { _ in throw CancellationError() }
+        ))
+        let switchReady = await waitUntil { switchModel.isInitialized && switchModel.controllerConnected }
+        XCTAssertTrue(switchReady)
+        switchModel.isEnabled = true
+        await switchSession.armOutput()
+        let switchActive = await waitUntil { switchModel.status == .active }
+        XCTAssertTrue(switchActive)
+
+        XCTAssertEqual(switchModel.requestProfileSelection(id: secondProfile.id, source: .configurationWindow), .accepted)
+        switchModel.isEnabled = false
+        XCTAssertEqual(switchModel.readiness.output, .releasing)
+        XCTAssertFalse(switchModel.canOpenMappingLab)
+        XCTAssertFalse(switchModel.openMappingLab())
+
+        // M1(b): if stop() returns .failed, Mapping Lab stays blocked until a subsequent release succeeds.
+        await switchSession.setStopOutcome(.failed("Could not release held outputs"))
+        await switchSession.releaseStop()
+        let switchFinished = await waitUntil { !switchModel.hasPendingConfigurationPersistence }
+        XCTAssertTrue(switchFinished)
+        XCTAssertEqual(switchModel.readiness.output, .releasing)
+        XCTAssertFalse(switchModel.canOpenMappingLab)
+        XCTAssertFalse(switchModel.openMappingLab())
+
+        let switchRestarted = await waitUntil { await switchSession.startCount == 2 }
+        XCTAssertTrue(switchRestarted)
+        await switchSession.emitOutputReleased(revision: 1)
+        let recoveredIdle = await waitUntil { switchModel.readiness.output == .idle }
+        XCTAssertTrue(recoveredIdle)
+        XCTAssertTrue(switchModel.canOpenMappingLab)
     }
 
     func testRapidCloseReopenIsolatesEpochsAndThrottlesClockOverlap() async throws {
@@ -429,6 +476,8 @@ private actor LabFixtureSession: TrackpadSessionControlling {
 
 private actor BlockingStopLabSession: TrackpadSessionControlling {
     private var continuation: AsyncStream<TrackpadSessionEvent>.Continuation?
+    private(set) var startCount = 0
+    private var stopOutcome: TrackpadSessionStopOutcome = .clean
     private var stopBlocked = false
     private var stopStartedWaiters: [CheckedContinuation<Void, Never>] = []
     private var stopReleaseContinuation: CheckedContinuation<Void, Never>?
@@ -439,6 +488,7 @@ private actor BlockingStopLabSession: TrackpadSessionControlling {
         observeOnly: Bool,
         outputGate: OutputGate?
     ) async -> AsyncStream<TrackpadSessionEvent> {
+        startCount += 1
         let (stream, continuation) = AsyncStream<TrackpadSessionEvent>.makeStream()
         self.continuation = continuation
         continuation.yield(.waitingForController("Fake puck"))
@@ -448,6 +498,14 @@ private actor BlockingStopLabSession: TrackpadSessionControlling {
 
     func armOutput() {
         continuation?.yield(.outputArmed)
+    }
+
+    func emitOutputReleased(revision: UInt64) {
+        continuation?.yield(.outputReleased(revision: revision))
+    }
+
+    func setStopOutcome(_ outcome: TrackpadSessionStopOutcome) {
+        stopOutcome = outcome
     }
 
     @discardableResult
@@ -467,7 +525,7 @@ private actor BlockingStopLabSession: TrackpadSessionControlling {
         }
         continuation?.finish()
         continuation = nil
-        return .clean
+        return stopOutcome
     }
 
     func waitForBlockedStop() async {
