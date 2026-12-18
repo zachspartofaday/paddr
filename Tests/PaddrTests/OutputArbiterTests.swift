@@ -177,5 +177,26 @@ final class OutputArbiterTests: XCTestCase {
                 ]
             )
         }
+
+        // When multiple existing owners release the same button in one frame, the release
+        // is emitted at the last owner's position so intervening pointer motion still drags.
+        do {
+            var arbiter = OutputArbiter()
+            _ = arbiter.processFrame([
+                (.leftPad, [.mouseButton(.left, isPressed: true)]),
+                (.rightGrip, [.mouseButton(.left, isPressed: true)]),
+            ])
+            XCTAssertEqual(
+                arbiter.processFrame([
+                    (.leftPad, [.mouseButton(.left, isPressed: false)]),
+                    (.rightPad, [.mouseMove(dx: 6, dy: -3)]),
+                    (.rightGrip, [.mouseButton(.left, isPressed: false)]),
+                ]),
+                [
+                    .mouseMove(dx: 6, dy: -3),
+                    .mouseButton(.left, isPressed: false),
+                ]
+            )
+        }
     }
 }

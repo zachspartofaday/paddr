@@ -60,6 +60,7 @@ public struct OutputArbiter: Sendable {
 
         let initiallyHeld = Set(owners.keys)
         var orderedItems: [FrameItem] = []
+        var finalReleaseIndices: [HeldOutput: Int] = [:]
 
         // Pass 1: resolve end-of-frame ownership across all sources while recording
         // items in their exact original order.
@@ -103,6 +104,7 @@ public struct OutputArbiter: Sendable {
                     if currentOwners.remove(source) != nil {
                         if currentOwners.isEmpty {
                             owners.removeValue(forKey: transition.output)
+                            finalReleaseIndices[transition.output] = orderedItems.count
                         } else {
                             owners[transition.output] = currentOwners
                         }
@@ -117,8 +119,7 @@ public struct OutputArbiter: Sendable {
         // relative ordering between motion, taps, and unrelated button transitions.
         var emitted: [TrackpadOutputAction] = []
         var emittedPresses: Set<HeldOutput> = []
-        var emittedReleases: Set<HeldOutput> = []
-        for item in orderedItems {
+        for (itemIndex, item) in orderedItems.enumerated() {
             switch item {
             case let .transition(output, isPressed, action):
                 if isPressed {
@@ -130,7 +131,7 @@ public struct OutputArbiter: Sendable {
                 } else {
                     if initiallyHeld.contains(output),
                        owners[output] == nil,
-                       emittedReleases.insert(output).inserted {
+                       finalReleaseIndices[output] == itemIndex {
                         emitted.append(action)
                     }
                 }
